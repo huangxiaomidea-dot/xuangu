@@ -11,7 +11,7 @@ from datetime import datetime
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from src import fetcher, factors, backtest, reporter, tracker
+from src import fetcher, factors, backtest, reporter, tracker, v2_console
 
 
 def load_config() -> dict:
@@ -41,7 +41,7 @@ def main():
         sys.exit(1)
     print(f"[main] 获取到 {len(snapshot_df)} 条数据，开始计算因子...")
 
-    print("\n[步骤2] 滚动复盘：结算次日9:30-9:40开盘窗口涨跌...")
+    print("\n[步骤2] 滚动复盘：结算次日9:30-9:35开盘窗口涨跌...")
     newly_settled = tracker.settle_pending_open_window()
     print(tracker.format_rolling_summary(newly_settled))
 
@@ -74,7 +74,7 @@ def main():
     print(top10_df[display_cols].to_string())
 
     top3_df = top10_df.head(3)
-    print(f"\n[main] 今日推荐 TOP3：{top3_df['名称'].tolist()}")
+    print(f"\n[main] 原榜 TOP3：{top3_df['名称'].tolist()}")
 
     # 记录今日选股为待结算（下次运行时结算）
     tracker.record_picks(top3_df, date_str)
@@ -84,6 +84,13 @@ def main():
 
     print("\n[步骤6] 生成选股报告...")
     report_path = reporter.generate_report(top10_df, date_str, newly_settled=newly_settled)
+
+    # 复用已落盘的同一快照，保证实时结果和事后复盘的精度与时点一致。
+    signal = v2_console.record_signal(report_path)
+    if signal is not None:
+        print("[V2] 模拟筛选：", signal["selected"] or "无信号，保留现金")
+    else:
+        print("[V2] 当前报告不属于有效首批，未新增模拟信号")
 
     serverchan_key = os.environ.get("SERVERCHAN_KEY", "").strip()
     if serverchan_key:

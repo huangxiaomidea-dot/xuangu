@@ -322,6 +322,19 @@ tbody tr:hover td { background: var(--surface2); }
   .mobile-tabs, .mobile-content { display: none !important; }
   .desktop-main { display: grid; flex: 1; }
 }
+.strategy-nav { display:flex; align-items:center; gap:12px }
+.btn-v2 { color:#70deca; background:#10362f; border-color:#296b5e }
+.btn-v2:hover { background:#194e42 }
+@media(max-width:540px){
+  .strategy-nav { gap:6px }
+  .strategy-nav .meta { display:none }
+  .strategy-nav a { padding:4px 6px }
+  header { padding:0 8px }
+}
+@media(max-width:350px){
+  header .logo { font-size:12px }
+  .strategy-nav a { font-size:11px; padding:4px 3px }
+}
 </style>
 </head>
 <body>
@@ -329,7 +342,8 @@ tbody tr:hover td { background: var(--surface2); }
 
 <header>
   <div class="logo">📈 尾盘选股器</div>
-  <div style="display:flex;align-items:center;gap:14px">
+  <div class="strategy-nav">
+    <a class="btn-zjump btn-v2" href="/v2">V2 筛选与复盘</a>
     <a class="btn-zjump" href="/zt">🔥 涨停预测 →</a>
     <div class="meta" id="meta-time"></div>
   </div>
@@ -505,6 +519,9 @@ function renderReport(data, targetId) {
   const rankLabel = ['','🥇','🥈','🥉'];
   let cards = '';
   (data.top3||[]).forEach(s => {
+    const gate = data.selection_v2?.find(x=>x.code===s.code);
+    const verdict = !gate ? '' : gate.v2 ? '<div style="color:#70deca;margin-top:8px">V2 保留</div>'
+      : '<div style="color:#d9ae65;margin-top:8px">V2 跳过 · '+gate.reasons.join('，')+'</div>';
     const score = parseFloat(s.score)||0;
     const tags = (s.factors||'').split('、').filter(Boolean)
       .map(f=>`<span class="factor-tag">${f}</span>`).join('');
@@ -518,10 +535,10 @@ function renderReport(data, targetId) {
         <div class="stat"><div class="stat-label">振幅</div><div class="stat-value">${parseFloat(s.amp).toFixed(2)}%</div></div>
       </div>
       <div class="score-bar">
-        <div class="score-label"><span>概率分</span><span>${score.toFixed(1)}</span></div>
+        <div class="score-label"><span>因子分</span><span>${score.toFixed(1)}</span></div>
         <div class="score-track"><div class="score-fill" style="width:${score}%"></div></div>
       </div>
-      <div class="factors-tags">${tags}</div>
+      <div class="factors-tags">${tags}</div>${verdict}
     </div>`;
   });
   let rows = '';
@@ -538,13 +555,16 @@ function renderReport(data, targetId) {
   area.innerHTML = `
     <div class="report-date">${data.display_time||data.date}
       <span class="badge">共 ${data.top10?.length||0} 只候选</span></div>
-    <div class="section-title">TOP 3 推荐</div>
+    <div style="margin:0 0 12px;color:#a2b1c4;font-size:13px">
+      ${data.selection_v2 ? 'V2 筛选保留 '+data.selection_v2.filter(x=>x.v2).length+' / 3 只' : 'V2 仅评估交易日 14:50 至 14:57 前的第一批原榜'}
+      · <a href="/v2" style="color:#70deca">查看净收益与淘汰原因 ↗</a></div>
+    <div class="section-title">原榜 TOP 3</div>
     <div class="top3-grid">${cards||'<p style="color:var(--muted)">无数据</p>'}</div>
     <div class="section-title">TOP 10 榜单</div>
     <div class="table-wrap"><table>
       <thead><tr>
         <th>排名</th><th>代码</th><th>名称</th>
-        <th>涨幅</th><th>量比</th><th>换手%</th><th>振幅%</th><th>概率分</th>
+        <th>涨幅</th><th>量比</th><th>换手%</th><th>振幅%</th><th>因子分</th>
       </tr></thead>
       <tbody>${rows||'<tr><td colspan="8" style="text-align:center;color:var(--muted);padding:20px">无数据</td></tr>'}</tbody>
     </table></div>`;
@@ -619,11 +639,11 @@ function pollStatus() {
   }).catch(()=>{});
 }
 
-// 滚动复盘面板（TOP3整体 + 首选，两个成功率）
+// 滚动复盘面板（TOP3整体 + 首选，两个触价率）
 function renderTrackPanel(statsTop3, statsTop1, recent) {
   let html;
   if ((!statsTop3 || statsTop3.total === 0) && (!statsTop1 || statsTop1.total === 0)) {
-    html = '<span>📊 滚动复盘：暂无历史结算数据（次日9:30-9:40开盘窗口结算）</span>';
+    html = '<span>📊 滚动复盘：暂无历史结算数据（次日9:30-9:35开盘窗口结算）</span>';
   } else {
     const mkStat = (label, s) => {
       if (!s || s.total === 0) {
@@ -635,12 +655,12 @@ function renderTrackPanel(statsTop3, statsTop1, recent) {
       return `<div class="track-stat">
         <span class="tv-label">${label}（${s.wins}/${s.total}）</span>
         <span class="tv-value ${cls}">${s.win_rate}%</span>
-        <span class="tv-sub ${arClass}">均收益 ${arText}</span>
+        <span class="tv-sub ${arClass}">毛收益 ${arText}</span>
       </div>`;
     };
-    html = mkStat('TOP3成功率', statsTop3) + mkStat('首选成功率', statsTop1) +
+    html = mkStat('TOP3触价率', statsTop3) + mkStat('首选触价率', statsTop1) +
       `<div class="track-recent">${(recent||[]).slice(0,6).map(r=>
-        `<span class="track-chip ${r.win?'win':'loss'}">${r.win?'✅':'❌'}${r.rank===1?'【首选】':''} ${r.name} ${r.return_pct>=0?'+':''}${r.return_pct}%</span>`
+        `<span class="track-chip ${r.return_pct>0?'win':'loss'}">${r.win?'已触价 ':'未触价 '}${r.rank===1?'【首选】':''} ${r.name} ${r.return_pct>=0?'+':''}${r.return_pct}%</span>`
       ).join('')}</div>`;
   }
   ['track-panel','track-panel-m'].forEach(id=>{
@@ -706,10 +726,10 @@ function runAlgoBacktest() {
 function renderBacktestPanel(state, data) {
   let html;
   if (state && state.running) {
-    html = '<span>⏳ 全市场20日回测运行中，覆盖5000+只股票，预计需要30-60分钟，可关闭页面稍后回来查看...</span>';
+    html = '<span>⏳ 原版日线回测运行中，预计需要30-60分钟，可关闭页面稍后回来查看...</span>';
   } else if (!data) {
     html = `
-      <span class="backtest-meta">📈 全市场20日历史回测：尚未运行</span>
+      <span class="backtest-meta">📈 原版日线回测：尚未运行</span>
       <button class="btn-backtest" onclick="runAlgoBacktest()">运行回测</button>`;
   } else {
     const mkStat = (label, s) => {
@@ -722,11 +742,11 @@ function renderBacktestPanel(state, data) {
       return `<div class="track-stat">
         <span class="tv-label">${label}（${s.wins}/${s.total}）</span>
         <span class="tv-value ${cls}">${s.win_rate}%</span>
-        <span class="tv-sub ${arClass}">均收益 ${arText}</span>
+        <span class="tv-sub ${arClass}">毛收益 ${arText}</span>
       </div>`;
     };
-    html = `<span class="backtest-meta">📈 近${data.lookback_days}日回测（${data.generated_at}，样本${data.sample_stocks}只）</span>` +
-      mkStat('TOP3成功率', data.top3_stats) + mkStat('首选成功率', data.top1_stats) +
+    html = `<span class="backtest-meta">📈 原版收盘价模拟 · 近${data.lookback_days}日（${data.generated_at}，样本${data.sample_stocks}只）</span>` +
+      mkStat('TOP3触价率', data.top3_stats) + mkStat('首选触价率', data.top1_stats) +
       `<button class="btn-backtest" onclick="runAlgoBacktest()" style="margin-left:auto">重新回测</button>`;
   }
   ['backtest-panel','backtest-panel-m'].forEach(id=>{

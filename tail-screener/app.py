@@ -21,7 +21,8 @@ NOTES_DIR = os.path.join(ROOT, "notes")
 SCRIPTS_DIR = os.path.join(ROOT, "scripts")
 
 sys.path.insert(0, ROOT)
-from src import tracker  # noqa: E402
+from src import tracker, v2_console  # noqa: E402
+from src.report_parser import parse_report_md as _parse_report_md  # noqa: E402
 
 app = Flask(__name__, template_folder="templates")
 
@@ -39,74 +40,11 @@ _log_history: list = []  # 保留本次完整日志供刷新后补全
 
 # ── 工具函数 ────────────────────────────────────────────────
 
-def _parse_report_md(md_path: str) -> dict:
-    """解析 Markdown 报告，提取 TOP3 结构化数据"""
-    try:
-        text = Path(md_path).read_text(encoding="utf-8")
-    except Exception:
-        return {}
+v2_console.register_v2(app, NOTES_DIR, _parse_report_md)
 
-    run_id = Path(md_path).stem
-    # run_id 格式：YYYY-MM-DD_HHMMSS（新版）或 YYYY-MM-DD（旧版兼容）
-    if "_" in run_id:
-        date_part, time_part = run_id.split("_", 1)
-        display_time = f"{date_part} {time_part[:2]}:{time_part[2:4]}"
-    else:
-        date_part, display_time = run_id, run_id
-    date_str = run_id
 
-    # 提取 TOP3 表格行
-    top3 = []
-    in_top3 = False
-    for line in text.splitlines():
-        if "## TOP3" in line:
-            in_top3 = True
-            continue
-        if in_top3 and line.startswith("## "):
-            break
-        if in_top3 and line.startswith("|") and not line.startswith("| :") and not line.startswith("| 排"):
-            cols = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cols) >= 7 and cols[0].isdigit():
-                top3.append({
-                    "rank":    int(cols[0]),
-                    "code":    cols[1],
-                    "name":    cols[2],
-                    "price":   cols[3],
-                    "pct":     cols[4],
-                    "amp":     cols[5],
-                    "score":   cols[6],
-                    "factors": cols[7] if len(cols) > 7 else "",
-                })
-
-    # 提取 TOP10 表格行
-    top10 = []
-    in_top10 = False
-    for line in text.splitlines():
-        if "## TOP10" in line:
-            in_top10 = True
-            continue
-        if in_top10 and line.startswith("## "):
-            break
-        if in_top10 and line.startswith("|") and not line.startswith("| :") and not line.startswith("| 排"):
-            cols = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cols) >= 7 and cols[0].isdigit():
-                top10.append({
-                    "rank":     int(cols[0]),
-                    "code":     cols[1],
-                    "name":     cols[2],
-                    "pct":      cols[3],
-                    "vol_ratio": cols[4],
-                    "turnover": cols[5],
-                    "amp":      cols[6],
-                    "score":    cols[7] if len(cols) > 7 else "",
-                })
-
-    return {
-        "date": date_str,          # 完整 run_id，用于 API 查询定位
-        "date_part": date_part,    # 纯日期部分，用于展示
-        "display_time": display_time,  # 友好展示文本，如 "2026-07-16 14:40"
-        "top3": top3, "top10": top10, "raw": text,
-    }
+def _annotated_report(md_path):
+    return v2_console.annotate(_parse_report_md(md_path), NOTES_DIR, _parse_report_md)
 
 
 def _list_reports() -> list:
@@ -330,7 +268,7 @@ def api_report_latest():
     if not reports:
         return jsonify({"ok": False, "msg": "暂无报告"})
     md_path = os.path.join(NOTES_DIR, f"{reports[0]}.md")
-    return jsonify({"ok": True, "data": _parse_report_md(md_path)})
+    return jsonify({"ok": True, "data": _annotated_report(md_path)})
 
 
 @app.route("/api/report/<run_id>")
@@ -342,12 +280,12 @@ def api_report(run_id):
     md_path = os.path.join(NOTES_DIR, f"{run_id}.md")
     if not os.path.exists(md_path):
         return jsonify({"ok": False, "msg": "报告不存在"})
-    return jsonify({"ok": True, "data": _parse_report_md(md_path)})
+    return jsonify({"ok": True, "data": _annotated_report(md_path)})
 
 
 @app.route("/api/track")
 def api_track():
-    """返回滚动复盘累计成功率（TOP3整体 + 首选）与最近结算记录"""
+    """返回滚动复盘累计触价率（TOP3整体 + 首选）与最近结算记录"""
     stats_top3 = tracker.cumulative_stats()
     stats_top1 = tracker.cumulative_stats(rank_filter=1)
     return jsonify({

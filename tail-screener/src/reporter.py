@@ -30,7 +30,7 @@ def generate_report(top_df: pd.DataFrame, date_str: str = None, newly_settled: l
         f"# 14:40 尾盘选股报告 {date_str}",
         "",
         f"> 生成时间：{now_str}  ",
-        f"> 策略：涨幅2-7%、量比≥1.5、收盘强度≥70%、上影线≤2%、均线多头  ",
+        "> 原榜按配置筛选并以因子分排序，候选不足时可能放宽条件。V2 另行筛选，见控制台。",
         "",
         "## 🔁 滚动复盘",
         "",
@@ -38,15 +38,15 @@ def generate_report(top_df: pd.DataFrame, date_str: str = None, newly_settled: l
 
     top3_stats = tracker.cumulative_stats()
     top1_stats = tracker.cumulative_stats(rank_filter=1)
-    lines.append("> 结算规则：次日 9:30-9:35 开盘窗口内涨幅摸到 +0.1% 即算成功，收益按窗口收盘价计算  ")
+    lines.append("> 结算规则：次日 9:30-9:35 开盘窗口内 +0.1% 记为触价，毛收益按窗口收盘价计算  ")
     lines.append("")
     if newly_settled:
         lines.append("**最新结算：**")
         lines.append("")
-        lines.append("| 排名 | 代码 | 名称 | 选股价 | 结算价 | 收益 | 胜负 |")
+        lines.append("| 排名 | 代码 | 名称 | 选股价 | 结算价 | 毛收益 | 触价 |")
         lines.append("| :--: | :--: | :--: | ----: | ----: | ----: | :--: |")
         for rec in sorted(newly_settled, key=lambda r: r.get("rank", 9)):
-            mark = "✅胜" if rec["win"] else "❌负"
+            mark = "已触价" if rec["win"] else "未触价"
             tag = "首选" if rec.get("rank") == 1 else str(rec.get("rank", "-"))
             lines.append(
                 f"| {tag} | {rec['code']} | {rec['name']} | {rec['pick_price']:.2f} | "
@@ -59,23 +59,23 @@ def generate_report(top_df: pd.DataFrame, date_str: str = None, newly_settled: l
 
     if top3_stats["total"] > 0:
         lines.append(
-            f"**TOP3累计成功率：{top3_stats['win_rate']}%**（{top3_stats['wins']}/{top3_stats['total']}）"
+            f"**TOP3累计触价率：{top3_stats['win_rate']}%**（{top3_stats['wins']}/{top3_stats['total']}）"
         )
     else:
-        lines.append("TOP3累计成功率：暂无历史数据")
+        lines.append("TOP3累计触价率：暂无历史数据")
 
     if top1_stats["total"] > 0:
         lines.append(
-            f"**首选累计成功率：{top1_stats['win_rate']}%**（{top1_stats['wins']}/{top1_stats['total']}）"
+            f"**首选累计触价率：{top1_stats['win_rate']}%**（{top1_stats['wins']}/{top1_stats['total']}）"
         )
     else:
-        lines.append("首选累计成功率：暂无历史数据")
+        lines.append("首选累计触价率：暂无历史数据")
 
     lines += [
         "",
-        "## TOP3 推荐",
+        "## TOP3 原榜",
         "",
-        "| 排名 | 代码 | 名称 | 当前价 | 涨幅% | 振幅% | 概率分 | 命中因子 |",
+        "| 排名 | 代码 | 名称 | 当前价 | 涨幅% | 振幅% | 因子分 | 命中因子 |",
         "| :--: | :--: | :--: | -----: | ----: | ----: | -----: | :------- |",
     ]
 
@@ -97,7 +97,7 @@ def generate_report(top_df: pd.DataFrame, date_str: str = None, newly_settled: l
         "",
         "## TOP10 完整列表",
         "",
-        "| 排名 | 代码 | 名称 | 涨幅% | 量比 | 换手率% | 振幅% | 概率分 |",
+        "| 排名 | 代码 | 名称 | 涨幅% | 量比 | 换手率% | 振幅% | 因子分 |",
         "| :--: | :--: | :--: | ----: | ---: | ------: | ----: | -----: |",
     ]
 
@@ -140,22 +140,22 @@ def push_serverchan(send_key: str, top_df: pd.DataFrame, date_str: str = None, n
 
     title = f"📊 {date_str} 尾盘选股 TOP3 出炉"
 
-    rows = ["### 🔁 滚动复盘（次日9:30-9:35摸到+0.1%算成功）", ""]
+    rows = ["### 🔁 滚动复盘（次日9:30-9:35触价线 +0.1%，毛收益按窗口收盘价计算）", ""]
     top3_stats = tracker.cumulative_stats()
     top1_stats = tracker.cumulative_stats(rank_filter=1)
     if newly_settled:
         for rec in sorted(newly_settled, key=lambda r: r.get("rank", 9)):
-            mark = "✅" if rec["win"] else "❌"
+            mark = "已触价" if rec["win"] else "未触价"
             tag = "【首选】" if rec.get("rank") == 1 else ""
             rows.append(f"{mark} {tag}{rec['name']}（{rec['code']}） {rec['return_pct']:+.2f}%  ")
     else:
         rows.append("暂无待结算记录  ")
     if top3_stats["total"] > 0:
-        rows.append(f"**TOP3累计成功率：{top3_stats['win_rate']}%**（{top3_stats['wins']}/{top3_stats['total']}）  ")
+        rows.append(f"**TOP3累计触价率：{top3_stats['win_rate']}%**（{top3_stats['wins']}/{top3_stats['total']}）  ")
     if top1_stats["total"] > 0:
-        rows.append(f"**首选累计成功率：{top1_stats['win_rate']}%**（{top1_stats['wins']}/{top1_stats['total']}）  ")
+        rows.append(f"**首选累计触价率：{top1_stats['win_rate']}%**（{top1_stats['wins']}/{top1_stats['total']}）  ")
     rows.append("")
-    rows.append("### 🎯 今日推荐")
+    rows.append("### 🎯 原榜候选")
     rows.append("")
 
     if top3.empty:
@@ -169,7 +169,7 @@ def push_serverchan(send_key: str, top_df: pd.DataFrame, date_str: str = None, n
             score = row.get("概率分", 0)
             hits  = row.get("命中因子", "-")
             rows.append(f"{medal} **{name}**（{code}）  ")
-            rows.append(f"涨幅 **{pct:.2f}%** · 概率分 **{score:.1f}**  ")
+            rows.append(f"涨幅 **{pct:.2f}%** · 因子分 **{score:.1f}**  ")
             rows.append(f"命中因子：{hits}  ")
             rows.append("")
 
@@ -305,7 +305,7 @@ def push_feishu(webhook_url: str, top_df: pd.DataFrame, date_str: str = None) ->
             pct   = row.get("涨跌幅", 0)
             score = row.get("概率分", 0)
             hits  = row.get("命中因子", "-")
-            lines.append(f"{rank}. {name}（{code}）涨幅{pct:.2f}% 概率分{score:.1f}\n   ▶ {hits}")
+            lines.append(f"{rank}. {name}（{code}）涨幅{pct:.2f}% 因子分{score:.1f}\n   ▶ {hits}")
 
     payload = {"msg_type": "text", "content": {"text": "\n".join(lines)}}
     try:

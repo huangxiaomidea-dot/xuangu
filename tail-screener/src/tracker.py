@@ -4,7 +4,7 @@
 开盘窗口。是否算"赢"（win）看窗口内最高价是否摸到 pick_price 的 +0.1%；
 但 return_pct（收益率）统一用窗口收盘价计算（赢/输同一基准，避免赢用最高价、
 输用收盘价的不对称算法导致平均收益虚低）。
-分别统计：① TOP3 整体成功率  ② 排名第1（首选）单独成功率
+分别统计：① TOP3 整体触价率  ② 排名第1（首选）单独触价率
 结果持久化到 notes/track_record.json
 """
 
@@ -141,7 +141,7 @@ def settle_pending_open_window() -> list:
 
 def cumulative_stats(rank_filter: int = None) -> dict:
     """
-    统计累计成功率。
+    统计累计触价率。
     rank_filter=None  -> TOP3 整体（每只股票各算一次样本）
     rank_filter=1     -> 仅统计每日首选（排名第1）
     """
@@ -192,9 +192,9 @@ def format_rolling_summary(newly_settled: list) -> str:
     lines = []
 
     if newly_settled:
-        lines.append("最新结算（9:30-9:35开盘窗口摸到+0.1%算成功，收益按窗口收盘价计算）：")
+        lines.append("最新结算（9:30-9:35开盘窗口触价线 +0.1%，毛收益按窗口收盘价计算）：")
         for rec in sorted(newly_settled, key=lambda r: r["rank"]):
-            mark = "✅" if rec["win"] else "❌"
+            mark = "已触价" if rec["win"] else "未触价"
             tag = "【首选】" if rec["rank"] == 1 else ""
             lines.append(f"  {mark} {tag}{rec['name']}（{rec['code']}）{rec['return_pct']:+.2f}%")
     else:
@@ -202,18 +202,18 @@ def format_rolling_summary(newly_settled: list) -> str:
 
     if top3_stats["total"] > 0:
         lines.append(
-            f"TOP3累计成功率：{top3_stats['win_rate']}%"
+            f"TOP3累计触价率：{top3_stats['win_rate']}%"
             f"（{top3_stats['wins']}/{top3_stats['total']}）"
         )
     else:
-        lines.append("TOP3累计成功率：暂无历史数据")
+        lines.append("TOP3累计触价率：暂无历史数据")
 
     if top1_stats["total"] > 0:
         lines.append(
-            f"首选累计成功率：{top1_stats['win_rate']}%"
+            f"首选累计触价率：{top1_stats['win_rate']}%"
             f"（{top1_stats['wins']}/{top1_stats['total']}）"
         )
     else:
-        lines.append("首选累计成功率：暂无历史数据")
+        lines.append("首选累计触价率：暂无历史数据")
 
     return "\n".join(lines)
