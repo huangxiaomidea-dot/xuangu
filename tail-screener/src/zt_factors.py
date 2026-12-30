@@ -32,7 +32,7 @@ def limit_pct(code, name: str = "") -> float:
         return 0.05
     if code.startswith("688") or code.startswith(("300", "301")):
         return 0.20
-    if code.startswith(("4", "8")):
+    if code.startswith(("4", "8", "920")):
         return 0.30
     return 0.10
 

@@ -3,7 +3,7 @@ import json
 import math
 import re
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # SSE notices linked in V2.md. Fail closed outside the verified period.
@@ -15,7 +15,7 @@ for start, end in [
     ("2027-06-09", "2027-06-09"), ("2027-09-15", "2027-09-15"),
     ("2027-10-01", "2027-10-07"),
 ]:
-    dt = date.fromisoformat(start)
+    dt = datetime.strptime(start, "%Y-%m-%d").date()
     while dt.isoformat() <= end:
         CLOSED.add(dt.isoformat())
         dt += timedelta(days=1)
@@ -24,13 +24,13 @@ for start, end in [
 def trading(day):
     try:
         return ("2026-07-01" <= day <= "2027-12-31"
-                and date.fromisoformat(day).weekday() < 5 and day not in CLOSED)
+                and datetime.strptime(day, "%Y-%m-%d").date().weekday() < 5 and day not in CLOSED)
     except ValueError:
         return False
 
 
 def following(day):
-    d = date.fromisoformat(day)
+    d = datetime.strptime(day, "%Y-%m-%d").date()
     while d.isoformat() < "2027-12-31":
         d += timedelta(days=1)
         if trading(d.isoformat()):

@@ -69,11 +69,11 @@ def render_dashboard(data, online=False):
 def register_v2(app, notes_dir, parse):
     from flask import Response, jsonify
 
-    @app.get("/api/v2")
+    @app.route("/api/v2")
     def api_v2():
         return jsonify(from_notes(notes_dir, parse))
 
-    @app.get("/v2")
+    @app.route("/v2")
     def dashboard_v2():
         page = render_dashboard(from_notes(notes_dir, parse), online=True)
         return Response(page, headers={"Cache-Control": "no-store"}, mimetype="text/html")

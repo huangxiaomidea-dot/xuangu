@@ -21,7 +21,7 @@ NOTES_DIR = os.path.join(ROOT, "notes")
 SCRIPTS_DIR = os.path.join(ROOT, "scripts")
 
 sys.path.insert(0, ROOT)
-from src import tracker, v2_console  # noqa: E402
+from src import tracker, v2_console, zt_v2  # noqa: E402
 from src.report_parser import parse_report_md as _parse_report_md  # noqa: E402
 
 app = Flask(__name__, template_folder="templates")
@@ -79,7 +79,11 @@ def _load_zt_payload(run_id: str):
         return None
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        valid = zt_v2.valid_report(data, run_id)
+        data["is_tail"] = bool(valid)
+        data["v2_candidates"] = zt_v2.classify(data.get("top3", []), run_id) if valid else []
+        return data
     except Exception:
         return None
 
@@ -350,7 +354,7 @@ def download_zt_qmt_strategy():
     path = os.path.join(ROOT, "qmt", "zt_overnight_qmt.py")
     if not os.path.exists(path):
         return "Not Found", 404
-    return send_file(path, as_attachment=True, download_name="zt_overnight_qmt.py")
+    return send_file(path, as_attachment=True)
 
 
 @app.route("/api/zt/run", methods=["POST"])
@@ -422,7 +426,7 @@ def api_zt_report(run_id):
 
 @app.route("/api/zt/backtest")
 def api_zt_backtest():
-    """返回最近一次回测归因结果，供页面如实展示策略的真实表现"""
+    """旧版研究结果，新版窗口使用独立的时点复盘。"""
     path = os.path.join(NOTES_DIR, "zt_backtest.json")
     if not os.path.exists(path):
         return jsonify({"ok": False, "msg": "尚未运行回测（scripts/run_zt_backtest.py）"})
@@ -459,13 +463,7 @@ def _dedupe_picks(picks):
 
 @app.route("/api/zt/track")
 def api_zt_track():
-    """
-    滚动复盘：读 notes/zt_picks.json。
-    三个口径分开报，别混：
-      成交率    = 14:50 那一单真的排到了的比例（用 T 日 14:45-15:00 分时复核）
-      成交后收益 = 只在成交单上算平均收益
-      组合期望   = 未成交按空仓(0)计  ← 实盘账户拿到的是这个
-    """
+    """保留旧口径的独立统计，同时提供 V2 的扣费后模拟结果。"""
     picks_file = os.path.join(NOTES_DIR, "zt_picks.json")
     picks = []
     if os.path.exists(picks_file):
@@ -475,7 +473,8 @@ def api_zt_track():
         except Exception:
             picks = []
     picks = _dedupe_picks(picks)
-    settled = [p for p in picks if p.get("settled")]
+    v2 = zt_v2.stats(picks)
+    settled = [p for p in picks if p.get("settled") and p.get("version") != zt_v2.VERSION]
     n = len(settled)
     rets = [float(p.get("ret_open", 0) or 0) for p in settled]
     rets9 = [float(p.get("ret_935", 0) or 0) for p in settled]
@@ -502,7 +501,17 @@ def api_zt_track():
         "open_wins": sum(p.get("win_open_limit", 0) for p in settled),
     }
     recent = sorted(settled, key=lambda p: p.get("settle_date", ""), reverse=True)[:10]
-    return jsonify({"ok": True, "stats": stats, "recent": recent})
+    replay = None
+    try:
+        with open(os.path.join(NOTES_DIR, "zt_v2_replay.json"), encoding="utf-8") as stream:
+            saved = json.load(stream)
+        if (saved.get("version") == zt_v2.VERSION and saved.get("cost") == zt_v2.COST
+                and saved.get("split") == zt_v2.SPLIT):
+            replay = {key: saved[key] for key in ("holdout", "split", "through")}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return jsonify({"ok": True, "stats": stats, "recent": recent, "v2": v2,
+                    "baseline": zt_v2.stats(picks, filtered=False), "replay": replay})
 
 
 if __name__ == "__main__":

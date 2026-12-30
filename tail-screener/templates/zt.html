@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>涨停隔夜套利 · T日14:50挂单排队 → T+1开盘卖出</title>
+<title>涨停预测 · V2 模拟观察 · 尾盘至次日开盘</title>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 :root {
@@ -220,8 +220,8 @@ tbody tr:hover { background: var(--surface2); }
 
 <header>
   <div class="logo">
-    <span>🔥 <span class="accent">涨停隔夜套利</span></span>
-    <span class="sub">T日14:50挂单排队 → T+1开盘卖出</span>
+    <span>🔥 <span class="accent">涨停预测</span></span>
+    <span class="sub">V2 模拟观察 · 尾盘至次日开盘</span>
   </div>
   <div class="right">
     <a class="btn-back" href="/">← 返回尾盘选股</a>
@@ -292,13 +292,7 @@ tbody tr:hover { background: var(--surface2); }
     </div>
     <div id="bt-panel" class="track-panel"></div>
     <div class="disclaimer">
-      ⚠️ <b>交易口径</b>：T 日 <b>14:50 在涨停价挂单排队</b> → 成交则持有 → <b>T+1 开盘卖出</b>。<br>
-      ⚠️ <b>为什么要挂单排队</b>：14:50 涨停股的现价＝涨停价（已封死），没有卖单，<b>市价买不进</b>；
-      只能在涨停价挂买单，等它尾盘破板时成交。所以本页把「能不能成交」当作第一排序依据。<br>
-      ⚠️ 主榜已剔除一字板与<b>成交概率过低（排不到队）</b>的票；炸板股（14:50 买得到但历史 -1.50%）单独列为观察区。<br>
-      ⚠️ 回测：按<b>综合分＝0.65×成交分＋0.35×溢价分位</b>取 TOP3，成交率 35.9%、成交者 +2.38%、
-      <b>组合期望 +0.85%</b>（未成交按空仓计）；旧口径纯按溢价排序成交率为 <b>0%</b>。<br>
-      ⚠️ 样本仅 13 个交易日且为情绪强势期，未扣佣金印花税与冲击成本，结果仅供研究参考，<b>不构成投资建议</b>。
+      <b>模拟说明</b>　保留原榜对照。V2 仅观察信号后开始的完整五分钟线，低于涨停价表示可能成交。队列位置与券商实际成交未知。缺少数据的记录不计入统计。
     </div>
   </section>
 
@@ -402,15 +396,15 @@ function renderReport(data, targetId) {
       <div class="card-price">¥${num(s['最新价'])}</div>
       <div class="card-pct ${pctClass(s['涨跌幅'])}">${num(s['涨跌幅'])}%</div>
       <div class="card-stats">
-        <div class="stat"><div class="stat-label">成交概率</div><div class="stat-value">${fp.toFixed(0)}%</div></div>
+        <div class="stat"><div class="stat-label">排队参考分</div><div class="stat-value">${fp.toFixed(0)}</div></div>
         <div class="stat"><div class="stat-label">连板</div><div class="stat-value">${s['连板数'] ?? '--'}</div></div>
         <div class="stat"><div class="stat-label">末次封板</div><div class="stat-value">${String(s['最后封板时间']||'--').slice(0,5)}</div></div>
         <div class="stat"><div class="stat-label">炸板</div><div class="stat-value">${s['炸板次数'] ?? '--'}</div></div>
       </div>
       <div class="trad-row"><span class="trad-tag ${tcls}">${tradShort(s['可成交性'])}</span>
-        <span class="trad-note">${s['可成交性说明'] || ''}</span></div>
+        <span class="trad-note">封板时段仅供参考</span></div>
       <div class="score-bar">
-        <div class="score-label"><span>综合分（成交×0.65 + 溢价×0.35）</span><span>${score.toFixed(1)}</span></div>
+        <div class="score-label"><span>原榜综合分</span><span>${score.toFixed(1)}</span></div>
         <div class="score-track"><div class="score-fill" style="width:${Math.min(score,100)}%"></div></div>
       </div>
       <div class="score-bar">
@@ -426,7 +420,7 @@ function renderReport(data, targetId) {
     rows += `<tr>
       <td class="rank-num">${s['排名']}</td>
       <td>${s['代码']}</td><td>${s['名称']}</td>
-      <td><strong>${num(s['成交概率'],0)}%</strong></td>
+      <td><strong>${num(s['成交概率'],0)}</strong></td>
       <td><strong>${num(s['综合分'],1)}</strong></td>
       <td>${num(s['溢价分'],1)}</td>
       <td>${s['连板数'] ?? '--'}</td>
@@ -462,51 +456,51 @@ function renderReport(data, targetId) {
     return (i + 1) + '. ' + r['代码'] + ' ' + r['名称'] + '  挂单价 ' +
            (p > 0 ? p.toFixed(2) : '--') + (sh > 0 ? ' × ' + sh + ' 股' : '');
   }).join('\n');
-  const orderBox = t3.length ? `
-    <div class="section-title">📋 挂单执行清单 · 平安证券（信号参考，不自动下单）</div>
-    <div style="padding:12px 14px;margin-bottom:12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);font-size:12.5px;line-height:1.8">
-      <div style="color:var(--muted);margin-bottom:8px">每只预算 ¥${budget}，按 100 股整数倍算出；挂单价 = T 日涨停价</div>
-      <pre id="order-text" style="white-space:pre-wrap;font-family:inherit;margin:0 0 10px">${orderLines}</pre>
-      <button class="btn-clear" onclick="copyOrderList()">复制清单</button>
-      <div style="margin-top:10px;color:var(--muted)">
-        <b>平安证券 APP 设置</b>：交易 → 智能策略交易 → <b>定时委托</b><br>
-        ① 买入：委托时间 <b>14:50</b>，方向买入，限价 = 上方挂单价；<br>
-        ② 卖出：T+1 <b>09:30</b> 定时委托卖出（或开盘后手动卖）。<br>
-        <b>触发规则</b>：14:45–15:00 该股破板才排得到；封死＝未成交＝空仓。<br>
-        ⚠️ 本页只出信号，委托由本人在平安证券 APP 内核对并设置，不接任何外部下单接口。
-      </div>
-    </div>` : '';
+  const orderBox = t3.length && data.is_tail ? `
+    <details style="margin:12px 0;padding:12px;border:1px solid var(--border);border-radius:8px">
+      <summary>原榜清单 · 与 V2 模拟独立</summary>
+      <pre class="order-text" style="white-space:pre-wrap">${orderLines}</pre>
+      <button class="btn-clear" onclick="copyOrderList(this)">复制原榜</button>
+    </details>` : '';
+  const decisions = (data.v2_candidates || []);
+  const kept = decisions.filter(r=>!(r.v2_reasons||[]).length);
+  const v2Box = `<div style="padding:15px;margin:12px 0;border:1px solid #335750;background:#112c2b;border-radius:9px;line-height:1.9">
+    <b style="color:#7be4cb">涨停 V2 · 模拟观察</b>　${data.is_tail?'保留 '+kept.length+' / '+decisions.length+' 只':'预览批次，不纳入模拟'}
+    <div style="font-size:12px;color:#b5caca">首板或二板，换手不超过 12%，末封早于 14:45，原排队分 25 至 65。仅在原榜前三中复核，不补位。</div>
+    ${decisions.map(r=>'<div style="border-top:1px solid #294743;padding-top:5px;margin-top:5px">'+String(r['代码']).replace(/[^0-9]/g,'')+'　'+(r.v2_reasons.length?'跳过 · '+r.v2_reasons.join('，'):'保留观察')+'</div>').join('')}
+    <div style="font-size:12px;color:#ffd499">仅对比信号后完整五分钟线，尾盘破板无法证明实际成交。样本有限，尚无稳定盈利证据。</div>
+  </div>`;
   area.innerHTML = `
     <div class="report-date">${data.display_time || data.date}
       <span class="badge">涨停 ${pc['涨停'] || 0}</span>
       <span class="badge">一字剔除 ${pc['一字剔除'] || 0}</span>
-      <span class="badge">排不到剔除 ${pc['排不到剔除'] || 0}</span>
+      <span class="badge">低分剔除 ${pc['排不到剔除'] || 0}</span>
       <span class="badge">主榜 ${pc['主榜'] || 0}</span>
       <span class="badge">观察 ${pc['炸板'] || 0}</span>
-      ${data.is_tail === false ? '<span class="badge" style="color:var(--down);border-color:rgba(63,185,80,.4)">⚠️ 非尾盘时段取数（' + (data.run_clock || '') + '，仅参考、不入战绩）</span>' : ''}
+      ${data.is_tail === false ? '<span class="badge" style="color:var(--down);border-color:rgba(63,185,80,.4)">⚠️ 仅预览或重复运行（' + (data.run_clock || '') + '，仅参考、不入战绩）</span>' : ''}
     </div>
-    ${data.is_tail === false ? '<div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.6">⚠️ 本次是在 <b>' + (data.run_clock ? data.run_clock.slice(0,2) + ':' + data.run_clock.slice(2) : '') + '</b> 取的池子，<b>不是 14:50 那一版</b>：盘中没有尾盘封板信息，选出来的标的会与尾盘口径不同，因此<b>没有记入战绩</b>。需要正式选股请在交易日 14:50 前后重新运行。</div>' : ''}
-    <div class="section-title">TOP 3 挂单候选（14:50 在涨停价挂单 → 成交则持有 → T+1开盘卖出）</div>
-    ${data.no_candidate ? '<div style="padding:12px 14px;margin-bottom:12px;border-radius:8px;border:1px solid rgba(63,185,80,.35);background:rgba(63,185,80,.07);font-size:12.5px;line-height:1.7"><b>今日空仓</b> —— 涨停股在 14:50 之前就已全部封死，挂到涨停价也排在队尾、尾盘不会成交。<br>这不是程序出错，是策略在告诉你不该动手：买封死的板 = 放弃成交概率。今日不记录选股。</div>' : ''}
+    ${v2Box}
+    <div class="section-title">原榜候选 · 排队分为模型参考值</div>
+    ${data.no_candidate ? '<div>本批没有符合条件的原榜候选。</div>' : ''}
     <div class="top3-grid">${cards || '<p style="color:var(--muted)">无数据</p>'}</div>
     ${orderBox}
     <div class="section-title">🚀 条件卖出 · 标准版 QMT 内置策略</div>
     <div style="padding:12px 14px;margin-bottom:12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);font-size:12.5px;line-height:1.8;color:var(--muted)">
-      卖出不是固定时间点？把 <b>14:50 挂单 + 止盈/止损/时间窗强平</b> 移到券商标准版 QMT 内置策略里执行。<br>
-      策略<b>不联网、不读文件</b>（符合 2026-10-23 后 QMT 沙箱要求）：每天把本页 TOP1~3 代码填进策略顶部
-      <code>STOCK_LIST</code>，其余由 QMT 自动判定。<br>
+      本页保留已有 QMT 文件下载。<br>
+      QMT 与本站模拟独立。原脚本中的代码列表为
+      <code>STOCK_LIST</code>。本站不改动列表，也不执行下单。<br>
       <a href="/qmt/zt_overnight_qmt.py" download style="color:var(--up);font-weight:600">⬇ 下载 zt_overnight_qmt.py</a>
       · 默认止盈 +3% / 止损 −2% / 09:30–10:00 窗口超时强平，均可在文件顶部改。
     </div>
     <div class="section-title">备选 TOP 10（同一主榜池按综合分顺延）</div>
     <div class="table-wrap"><table>
       <thead><tr>
-        <th>排名</th><th>代码</th><th>名称</th><th>成交概率</th><th>综合分</th><th>溢价分</th>
+        <th>排名</th><th>代码</th><th>名称</th><th>排队参考分</th><th>综合分</th><th>溢价分</th>
         <th>连板</th><th>末封</th><th>封单额亿</th><th>封成比%</th><th>炸板</th><th>换手%</th><th>板块</th>
       </tr></thead>
       <tbody>${rows || '<tr><td colspan="13" style="text-align:center;color:var(--muted);padding:20px">无数据</td></tr>'}</tbody>
     </table></div>
-    <div class="section-title">观察区 · 炸板池（14:50 全都买得到，但历史 -1.50%、胜率 31%，不建议买入；按溢价分排序）</div>
+    <div class="section-title">观察区 · 炸板池（按溢价分排序）</div>
     <div class="table-wrap"><table>
       <thead><tr>
         <th>代码</th><th>名称</th><th>涨跌幅</th><th>距板%</th><th>炸板</th><th>换手%</th>
@@ -521,8 +515,8 @@ function renderBothReports(data) {
   renderReport(data, 'result-area-m');
 }
 
-function copyOrderList() {
-  const el = document.getElementById('order-text');
+function copyOrderList(button) {
+  const el = button.parentElement.querySelector('.order-text');
   if (!el) return;
   const text = el.textContent || '';
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -565,201 +559,51 @@ function loadReport(runId) {
   });
 }
 
-// ── 滚动复盘（真实收益）──
-function renderTrackPanel(stats, recent) {
-  let html;
-  if (!stats || !stats.total) {
-    html = '<span>📊 滚动复盘：暂无已结算的选股（首次运行后，次日开盘结算）</span>';
-  } else {
-    const cls = v => (v >= 0 ? 'up' : 'down');
-    const sg = v => (v >= 0 ? '+' : '') + Number(v).toFixed(2) + '%';
-    const hasFill = stats.fill_rate != null;
-    html = `
-      <div class="track-stat">
-        <span class="tv-label">组合期望（${stats.total}次）</span>
-        <span class="tv-value ${cls(stats.expectancy || 0)}">${stats.expectancy == null ? '--' : sg(stats.expectancy)}</span>
-        <span class="tv-sub">未成交按空仓计</span>
-      </div>
-      <div class="track-stat">
-        <span class="tv-label">挂单成交率</span>
-        <span class="tv-value">${hasFill ? stats.fill_rate + '%' : '--'}</span>
-        <span class="tv-sub">${hasFill ? stats.filled + '/' + stats.fill_known + ' 单排到' : '待结算'}</span>
-      </div>
-      <div class="track-stat">
-        <span class="tv-label">成交单收益</span>
-        <span class="tv-value ${cls(stats.avg_ret_filled || 0)}">${stats.avg_ret_filled == null ? '--' : sg(stats.avg_ret_filled)}</span>
-        <span class="tv-sub">只在成交的单上算</span>
-      </div>
-      <div class="track-stat">
-        <span class="tv-label">全部记录T+1开盘卖</span>
-        <span class="tv-value ${cls(stats.avg_ret)}">${stats.avg_ret == null ? '--' : sg(stats.avg_ret)}</span>
-        <span class="tv-sub">胜率 ${stats.win_rate == null ? '--' : stats.win_rate + '%'}（含未成交的纸面值）</span>
-      </div>
-      <div class="track-stat">
-        <span class="tv-label">拖到9:35卖</span>
-        <span class="tv-value ${cls(stats.avg_ret_935 || 0)}">${stats.avg_ret_935 == null ? '--' : sg(stats.avg_ret_935)}</span>
-        <span class="tv-sub">对照口径</span>
-      </div>
-      <div class="track-stat">
-        <span class="tv-label">次日开盘一字</span>
-        <span class="tv-value">${stats.open_limit ?? 0}</span>
-        <span class="tv-sub">买不到</span>
-      </div>
-      <div class="track-recent">${(recent||[]).slice(0,6).map(r=>{
-        const v = r.ret_open == null ? null : Number(r.ret_open);
-        const fl = r.filled === 0 ? '未成交 ' : '';
-        const d = String(r.date || '');
-        const dm = d.length === 8 ? d.slice(4, 6) + '/' + d.slice(6, 8) : '';
-        const tm = r.pick_time ? ' ' + String(r.pick_time).slice(0,2) + ':' + String(r.pick_time).slice(2) : '';
-        return `<span class="track-chip ${v > 0 ? 'win' : 'loss'}" title="${d}${tm} 选的，次日开盘卖出">${dm ? '<b>' + dm + '</b> ' : ''}${fl}${r.name} ${v == null ? '--' : (v>0?'+':'') + v.toFixed(2) + '%'}</span>`;
-      }).join('')}</div>
-      <div class="track-stat" style="flex-basis:100%">
-        <span class="tv-sub">每条 = <b>该交易日 14:50</b> 选出的 TOP3（不同日期按时间并列，不是同一批标的）；未成交记 0（空仓）。日期取自选股当日，与页面顶部最新一版可能不是同一天。</span>
-      </div>`;
+// Keep historical and post-release samples separate.
+function renderTrackPanel(stats, recent, live, base, replay) {
+  const pct = n => n == null ? '—' : Number(n).toFixed(2) + '%';
+  const line = (title, picks, filled, wins, rate, mean) =>
+    '<tr><td>'+title+'</td><td>'+Number(picks)+'</td><td>'+Number(filled)+'</td><td>'+Number(wins)+'</td><td>'+pct(rate)+'</td><td>'+pct(mean)+'</td></tr>';
+  const table = body => '<div class="table-wrap"><table><thead><tr><th>版本</th><th>候选</th><th>破板机会</th><th>净盈利</th><th>净胜率</th><th>每笔均值</th></tr></thead><tbody>'+body+'</tbody></table></div>';
+  let html = '<div style="width:100%;min-width:0;line-height:1.8">';
+  if(live && base){
+    html += '<b style="color:#7be4cb">上线后跟踪</b>　仅统计已完整结算的信号';
+    if(base.total){
+      html += table([base,live].map((v,i)=>line(i?'V2':'原榜',v.selected,v.filled,v.wins,v.win_rate,v.mean_net)).join(''));
+    }else{
+      html += '<div style="color:var(--muted)">待首批信号结算</div>';
+    }
+  }
+  if(replay && replay.holdout && replay.holdout.base && replay.holdout.v2){
+    const sample = replay.holdout;
+    const dates = [replay.split,replay.through].map(x=>String(x).replace(/[^0-9-]/g,''));
+    html += '<div style="margin:10px 0 5px"><b>历史验证</b>　'+dates.join(' 至 ')+' · '+Number(sample.base.days)+' 个可比交易日</div>';
+    html += table([sample.base,sample.v2].map((v,i)=>line(i?'V2':'原榜',v.picks,v.filled,v.wins,v.win_rate,v.avg_net)).join(''));
+    html += '<div style="color:#ffd499">破板仅代表可能成交。胜率和每笔均值只统计这些机会，扣除 0.15% 假设往返成本。样本少，不能据此推断未来收益。</div>';
+  }
+  if(stats && stats.total){
+    html += '<details style="margin-top:8px;color:var(--muted)"><summary>旧版归档 · '+Number(stats.total)+' 笔</summary>旧窗口包含信号发出前的行情。旧模拟触发率 '+pct(stats.fill_rate)+'，触发后平均毛收益 '+pct(stats.avg_ret_filled)+'。与上表分开统计。</details>';
   }
   ['track-panel','track-panel-m'].forEach(id=>{
     const el = document.getElementById(id);
-    if (el) el.innerHTML = html;
+    if (el) el.innerHTML = html + '</div>';
   });
 }
 
 function pollTrack() {
   fetch('/api/zt/track').then(r=>r.json()).then(j=>{
-    if (j.ok) renderTrackPanel(j.stats, j.recent);
+    if (j.ok) renderTrackPanel(j.stats, j.recent, j.v2, j.baseline, j.replay);
   }).catch(()=>{});
 }
 
 // ── 回测披露：把策略的真实表现如实摆出来 ──
-function renderBacktest(d) {
-  const els = ['bt-panel', 'bt-panel-m']
-    .map(id => document.getElementById(id)).filter(Boolean);
-  if (!els.length) return;
-  if (!d) { els.forEach(el => { el.style.display = 'none'; }); return; }
-  const sg = v => (v == null ? '--' : (v >= 0 ? '+' : '') + Number(v).toFixed(2) + '%');
-  const cls = v => (v >= 0 ? 'up' : 'down');
-
-  let modeCards = '';
-  (d.entry_modes || []).forEach(m => {
-    const st = m.stat;
-    if (!st) return;
-    modeCards += `<div class="bt-card">
-      <div class="bt-name">${m.name}</div>
-      <div class="bt-num ${cls(st.mean)}">${sg(st.mean)}</div>
-      <div class="bt-sub">n=${st.n} · 中位 ${sg(st.median)} · 胜率 ${(st.win*100).toFixed(1)}%</div>
-      <div class="bt-note">${m.note}</div>
-    </div>`;
-  });
-
-  // 各成交概率门槛下的逐日 TOP3（含旧的纯溢价口径作对照）
-  const old = d.old_rule;
-  let gridRows = '';
-  const pushGrid = (lab, r, hi) => {
-    if (!r) return;
-    gridRows += `<tr${hi?' style="background:rgba(255,90,90,.10);font-weight:600"':''}>
-      <td>${lab}</td><td>${(r.fill*100).toFixed(1)}%</td>
-      <td class="${cls(r.ret_filled)}">${sg(r.ret_filled)}</td>
-      <td class="${cls(r.expectancy)}">${sg(r.expectancy)}</td>
-      <td>${(r.day_win*100).toFixed(1)}%</td></tr>`;
-  };
-  pushGrid(`纯溢价分排序（旧口径）`, old, true);
-  (d.alpha_grid || []).filter(g => Math.abs(g.a - (d.alpha||0)) < 1e-6).forEach(g => {
-    pushGrid(`综合分 a=${g.a.toFixed(2)}（本页采用）`, g, false);
-  });
-  pushGrid(`纯成交概率排序（a=1.00）`, (d.alpha_grid||[]).find(g => Math.abs(g.a-1)<1e-6), false);
-  pushGrid(`打板口径（能成交的按成交价、其余视同买入）`,
-           (d.alpha_grid||[]).find(g => Math.abs(g.a-0)<1e-6), false);
-
-  // 成交率决定因素
-  let ruleRows = '';
-  let curDim = '';
-  (d.fill_rules || []).forEach(r => {
-    const first = r['维度'] !== curDim;
-    curDim = r['维度'];
-    ruleRows += `<tr><td>${first ? r['维度'] : ''}</td><td>${r['档']}</td><td>${r.n}</td>
-      <td><strong>${(r['成交率']*100).toFixed(1)}%</strong></td>
-      <td class="${cls(r['成交后收益'])}">${sg(r['成交后收益'])}</td></tr>`;
-  });
-
-  let layerRows = '';
-  (d.tradability_layers || []).forEach(l => {
-    layerRows += `<tr><td>${l['层']}</td><td>${l.n}</td>
-      <td><strong>${(l['成交率']*100).toFixed(1)}%</strong></td>
-      <td class="${cls(l['T+1开盘卖_打板口径'])}">${sg(l['T+1开盘卖_打板口径'])}</td>
-      <td>${(l['胜率']*100).toFixed(1)}%</td></tr>`;
-  });
-
-  let calRows = '';
-  (d.calibration || []).forEach(c => {
-    calRows += `<tr><td>${c['档']}</td><td>${c.n}</td>
-      <td>${(c['预测成交率']*100).toFixed(1)}%</td>
-      <td>${(c['实际成交率']*100).toFixed(1)}%</td></tr>`;
-  });
-
-  const fm = d.fill_model || {};
-  const caveats = (d.caveats || []).map(c => `<li>${c}</li>`).join('');
-
-  const html = `
-    <div style="width:100%">
-      <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.6">
-        📉 <b>历史回测披露</b>（${d.days ? d.days.length : 0} 个交易日 / ${d.sample_size} 样本，
-        回测时间 ${d.generated_at}）—— 目标口径 <b>${d.target || ''}</b>。<br>
-        <b>关键约束</b>：14:50 涨停股已封死、盘口无卖单，<b>市价买不进</b>；
-        只能在涨停价挂单排队，等它尾盘破板时成交。
-        所以「能不能成交」是第一约束 —— 这正是本页重构的原因。
-      </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap">${modeCards}</div>
-
-      <div style="font-size:11.5px;color:var(--muted);margin:16px 0 8px;line-height:1.6">
-        <b>逐日 TOP3 组合表现</b>（未成交按空仓计 —— 这才是实盘账户的真实回报）：
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>排序规则</th><th>成交率</th><th>成交者收益</th><th>组合期望</th><th>逐单正收益率</th></tr></thead>
-        <tbody>${gridRows || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">无数据</td></tr>'}</tbody>
-      </table></div>
-
-      <div style="font-size:11.5px;color:var(--muted);margin:16px 0 8px;line-height:1.6">
-        <b>成交概率模型</b>：逻辑回归拟合「14:50 挂单能否成交」，
-        AUC <b>${fm.auc ?? '--'}</b>，基准成交率 ${fm.base_rate != null ? (fm.base_rate*100).toFixed(1)+'%' : '--'}
-        （n=${fm.n ?? '--'}，正例 ${fm.positives ?? '--'}）。
-        校准（预测 vs 实际）：
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>模型分档</th><th>样本</th><th>预测成交率</th><th>实际成交率</th></tr></thead>
-        <tbody>${calRows || '<tr><td colspan="4" style="text-align:center;color:var(--muted)">无数据</td></tr>'}</tbody>
-      </table></div>
-
-      <div style="font-size:11.5px;color:var(--muted);margin:16px 0 8px;line-height:1.6">
-        <b>可成交性分层（按末次封板时间）</b>——封得越早＝越早封死＝越排不到队，
-        而纸面收益恰恰越肥。<b>最肥的部分买不进</b>：
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>层级</th><th>样本</th><th>14:50挂单成交率</th><th>打板口径收益</th><th>胜率</th></tr></thead>
-        <tbody>${layerRows || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">无数据</td></tr>'}</tbody>
-      </table></div>
-
-      <div style="font-size:11.5px;color:var(--muted);margin:16px 0 8px;line-height:1.6">
-        <b>成交率的决定因素</b>（涨停池内分档统计）：
-      </div>
-      <div class="table-wrap"><table>
-        <thead><tr><th>维度</th><th>档位</th><th>样本</th><th>成交率</th><th>成交后收益</th></tr></thead>
-        <tbody>${ruleRows || '<tr><td colspan="5" style="text-align:center;color:var(--muted)">无数据</td></tr>'}</tbody>
-      </table></div>
-
-      <div style="font-size:11px;color:var(--muted);margin-top:12px;line-height:1.7">
-        <b>已知偏差与风险</b>（请务必读完再参考本页）：
-        <ul style="margin:4px 0 0;padding-left:18px">${caveats}</ul>
-      </div>
-    </div>`;
-  els.forEach(el => { el.innerHTML = html; });
-}
-
 function pollBacktest() {
-  fetch('/api/zt/backtest').then(r=>r.json()).then(j=>{
-    renderBacktest(j.ok ? j.data : null);
-  }).catch(()=>{});
+  for (const id of ['bt-panel','bt-panel-m']){
+    const el=document.getElementById(id);
+    if(el) el.innerHTML='<div style="line-height:1.85;color:var(--muted)">V2 在交易日 14:50 至 14:55 前锁定首批有效快照。采用信号发布后开始的完整 5 分钟线，如 14:51 生成则只检查 14:55 至 15:00。按次一交易日开盘价估算退出，往返成本按 0.15% 计算，缺失分时不计入。</div>';
+  }
 }
 
-// ── 状态 ──
 function updateStatus(s) {
   [['status-dot','status-text','btn-run','btn-text','last-run-time'],
    ['status-dot-m','status-text-m','btn-run-m','btn-text-m','last-run-m']

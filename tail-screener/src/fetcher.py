@@ -101,13 +101,19 @@ def get_realtime_snapshot() -> pd.DataFrame:
     return df
 
 
+def _market_symbol(code):
+    if code.startswith(("920", "4", "8")):
+        return "bj" + code
+    return ("sh" if code.startswith(("6", "9")) else "sz") + code
+
+
 def get_hist_k(symbol: str, days: int = 60) -> pd.DataFrame:
     """
     获取历史K线。新浪接口实际字段名为：day, open, high, low, close, volume
     （不是缩写的 d/o/h/l/c/v），必须用这个映射才能正确重命名
     """
     code = str(symbol).zfill(6)
-    full = f"sh{code}" if code.startswith(("6", "9")) else f"sz{code}"
+    full = _market_symbol(code)
     for attempt in range(3):
         try:
             resp = requests.get(
@@ -144,7 +150,7 @@ def get_intraday_5min(symbol: str, datalen: int = 800) -> pd.DataFrame:
     新浪 scale=5 返回的 day 字段是完整时间戳，如 "2026-07-13 09:35:00"
     """
     code = str(symbol).zfill(6)
-    full = f"sh{code}" if code.startswith(("6", "9")) else f"sz{code}"
+    full = _market_symbol(code)
     for attempt in range(3):
         try:
             resp = requests.get(

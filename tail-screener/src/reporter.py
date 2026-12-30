@@ -215,22 +215,18 @@ def push_zt_order_list(send_key: str, top_df: pd.DataFrame, run_date: str,
     empty = top_df is None or top_df.empty
 
     title = ("🈳 {} 今日空仓（涨停隔夜套利）".format(short) if empty
-             else "📋 {} 14:50 挂单清单（涨停隔夜套利）".format(short))
+             else "📋 {} 涨停原榜参考".format(short))
 
-    rows = ["### ⏰ 执行时间轴（T日14:50挂单 → T+1开盘卖）", ""]
-    rows.append("- **14:50 买入**：按下方「挂单价」挂限价买单排队")
-    rows.append("  （平安证券APP：交易 → 智能策略交易 → 定时委托，时间 14:50，限价=涨停价）")
-    rows.append("- **成交条件**：14:45–15:00 该股破板才排得到；封死 = 没成交 = 空仓，不亏不赚")
-    rows.append("- **T+1 09:30 卖出**：开盘卖出（定时委托卖 09:30，或开盘后手动卖）")
-    rows.append("")
+    rows = ["### 原榜信号与 V2 观察分开统计", "",
+            "仅供模拟研究。成交机会只参考发布后完整五分钟线，实际成交以券商回报为准。", ""]
 
     if empty:
         rows.append("### 🈳 今日无满足条件的挂单标的")
         rows.append("")
-        rows.append("涨停股在 14:50 前已全部封死，挂涨停价也排在队尾、尾盘不会成交。")
-        rows.append("**按本策略今日空仓，不要动手。**")
+        rows.append("本批无符合条件的原榜候选。")
+        rows.append("仅作观察，今日无信号。")
     else:
-        rows.append("### 🎯 今日挂单标的（TOP{}）".format(len(top_df)))
+        rows.append("### 原榜模拟清单（TOP{}）".format(len(top_df)))
         rows.append("")
         medals = ["🥇", "🥈", "🥉"]
         for i, (_, row) in enumerate(top_df.iterrows()):
@@ -248,7 +244,7 @@ def push_zt_order_list(send_key: str, top_df: pd.DataFrame, run_date: str,
             score = row.get("综合分", "-")
             trade = row.get("可成交性", "-")
             shares = int(budget // price // 100) * 100 if price > 0 else 0
-            rows.append("{} **{}（{}）** 成交概率 **{:.1f}%** · 综合分 {}".format(
+            rows.append("{} **{}（{}）** 排队参考分 **{:.1f}** · 综合分 {}".format(
                 medal, name, code, fp, score))
             if shares > 0:
                 rows.append("   挂单价 **{:.2f} 元** × **{} 股**（约 {:.0f} 元） · {}".format(

@@ -1,34 +1,4 @@
-"""
-涨停隔夜套利 — 每日选股主入口
-
-策略口径（2026-09-17 与用户确认，并针对「选出来买不进」的问题重构）：
-  T 日 14:50 在涨停价**挂单排队** → 成交则持有 → T+1 开盘卖出
-
-为什么要改成「挂单排队」口径：
-  之前主榜按「封成比/低换手/小市值」等溢价因子排序，选出来的全是封单厚实的强票，
-  14:50 时它们已经封死在涨停价上、没有任何卖单，**根本挂不进**（实测成交率 0%）。
-  真正的约束是「能不能成交」，不是「涨不涨」。所以主榜排序必须先把成交概率纳入。
-
-回测结论（13 个交易日 / 747 只涨停股，真实 5 分钟分时标定）：见 notes/zt_backtest.json
-  · 14:50 挂单口径：日均只有 4.2 只涨停股在尾盘给过成交机会（基准成交率 7.2%）
-  · 成交概率模型 AUC 0.976，最强信号 = 末封时间晚（尾盘才封板的票必然还有机会）
-  · 逐日 TOP3（按综合分=0.65×成交分+0.35×溢价分位）：
-      实际成交率 35.9%   成交者收益 +2.379%   组合期望 +0.854%   逐日胜率 61.5%
-  · 对照：纯溢价分排序 → 成交率 0%（这就是用户报的问题）
-  · 炸板池（14:50 全都买得到）历史 -1.50%、胜率 31%，单独作为观察区，不作为推荐
-
-流程：
-  1. 结算历史预测（成交与否用 T 日 14:45-15:00 分时复核，未成交计空仓）
-  2. 抓当日涨停池 / 炸板池
-  3. 算溢价分 + 成交概率 + 综合分，主榜取 TOP3，观察区取 TOP5
-  4. 落盘报告 notes/zt_<run_id>.md 与 .json（前端只读 json）
-  5. 落盘当日池快照 notes/zt_pool/YYYY-MM-DD.json，让历史样本自己长出来
-  6. 记录本次预测，供下次结算
-
-用法：cd tail-screener && python scripts/run_zt_screen.py
-必须保持 Python 3.6 兼容。
-"""
-
+"""涨停研究。保留原榜，另行计算 V2 观察结果，成交机会为信号后的分时估计。"""
 import os
 import sys
 import json
@@ -41,7 +11,8 @@ import yaml
 import pandas as pd
 
 from src import zt_fetcher as zf
-from src import zt_factors
+from src import zt_factors, zt_v2
+from src.report_history import following
 from src import fetcher
 from src import reporter
 
@@ -62,14 +33,13 @@ def load_picks() -> list:
         try:
             with open(PICKS_FILE, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except Exception:
-            return []
+        except (ValueError, OSError) as exc:
+            raise RuntimeError("账本读取失败，停止写入以保留原记录") from exc
     return []
 
 
 def save_picks(picks: list):
-    with open(PICKS_FILE, "w", encoding="utf-8") as f:
-        json.dump(picks, f, ensure_ascii=False, indent=2)
+    zt_v2.atomic_save(PICKS_FILE, picks)
 
 
 def dedupe_picks(picks: list) -> list:
@@ -97,85 +67,38 @@ def dedupe_picks(picks: list) -> list:
                   key=lambda p: (str(p.get("date")), int(p.get("rank") or 0)))
 
 
-def _tday_tail_low(code: str, day: str, bars=None):
-    """T 日 14:45-15:00 的最低成交价；用来事后复核「那一单到底成交没有」"""
-    if bars is None:
-        try:
-            bars = fetcher.get_intraday_5min(code, datalen=800)
-        except Exception:
-            return None
-    if bars is None or bars.empty:
-        return None
-    b = bars.copy()
-    b["d"] = b["时间"].dt.strftime("%Y%m%d")
-    b["hm"] = b["时间"].dt.strftime("%H:%M")
-    sub = b[(b["d"] == day) & (b["hm"] >= "14:45")]
-    if sub.empty:
-        return None
-    return float(sub["最低"].min())
-
-
-def settle_picks(picks: list) -> list:
-    """
-    结算尚未结算的预测：
-      委托价 = T 日涨停价（14:50 挂单价）
-      是否成交 = T 日 14:45-15:00 的最低价是否低于涨停价（封死=没排到）
-      卖出价 = T+1 开盘价
-      收益   = (T+1开盘 / T日涨停价 - 1) × 100
-    未成交的记录 ret_open 记为 None，避免把「没买到的纸面收益」算进战绩。
-
-    T+1 的认定改成**看这只票自己的 5 分钟线**：T 日之后第一个有 K 线的日期就是 T+1。
-    之前用 get_trade_days() 的指数日K列表来推，而盘中当天还没有指数日K，
-    于是「昨天的选股」要等到后天才能结算 —— 白等一整天。
-    开盘价是既成事实，只要 K 线在，随时可以结算，不存在未来函数。
-    """
+def settle_picks(picks):
+    """Only complete minutes strictly after the published signal qualify."""
     newly = []
     for rec in picks:
         if rec.get("settled"):
             continue
-        d = str(rec["date"])
+        run = rec.get("run_id", "")
+        if not zt_v2.eligible(run, str(rec.get("date"))):
+            continue
+        day = following(run[:10])
+        now = datetime.now()
+        if not day or now.strftime("%Y-%m-%d_%H%M") < day + "_0935":
+            continue
+        if (now - datetime.strptime(day, "%Y-%m-%d")).days > 35:
+            continue  # Expired five-minute data remains unknown. Use offline replay to backfill.
         bars = fetcher.get_intraday_5min(rec["code"], datalen=800)
-        if bars is None or bars.empty:
+        buy = float(rec["prev_close"])
+        info = zt_v2.simulate(run, buy, bars)
+        if not info:
             continue
-        b = bars.copy()
-        b["d"] = b["时间"].dt.strftime("%Y%m%d")
-        after = sorted(set(x for x in b["d"].tolist() if x > d))
-        if not after:
-            continue                        # T+1 还没开盘，等下次
-        nd = after[0]
-        sub = b[b["d"] == nd]
-        if sub.empty:
-            continue
-        first = sub.iloc[0]
-        buy = float(rec["prev_close"])          # T 日涨停价 = 挂单价
-        op = float(first["开盘"])
-        pct = float(rec["limit_pct"])
-        lp = zt_factors.round2(buy * (1 + pct))
-
-        low = _tday_tail_low(rec["code"], d, b)   # 复用同一份分时，别再打一次接口
-        rec["tail_low"] = None if low is None else round(low, 2)
-        rec["filled"] = None if low is None else int(low < buy - 0.005)
-
-        rec["settle_date"] = nd
-        rec["sell_open"] = round(op, 2)
-        rec["ret_open"] = round((op / buy - 1) * 100, 3)
-        rec["next_first_close"] = round(float(first["收盘"]), 2)
-        rec["ret_935"] = round((float(first["收盘"]) / buy - 1) * 100, 3)
-        rec["win_open_limit"] = int(zt_factors.round2(op) >= lp - 1e-6)
-        rec["win_seal"] = int(zt_factors.round2(float(first["收盘"])) >= lp - 1e-6)
+        lp = zt_factors.limit_price(buy, float(rec["limit_pct"]))
+        rec.update(info)
+        rec["win_open_limit"] = int(zt_factors.round2(info["sell_open"]) >= lp - 1e-6)
+        rec["win_seal"] = int(zt_factors.round2(info["next_first_close"]) >= lp - 1e-6)
         rec["settled"] = True
         newly.append(rec)
     return newly
 
 
 def track_summary(picks: list) -> dict:
-    """
-    战绩汇总。两个口径分开算，别混：
-      命中率 = 挂单真的成交了的比例
-      成交后收益 = 只在成交的那些单子上的平均收益
-      组合期望 = 未成交按 0（空仓）计的平均收益  ← 实盘账户拿到的就是这个
-    """
-    st = [p for p in picks if p.get("settled")]
+    """原榜旧口径单独保留，不与新版估算相混。"""
+    st = [p for p in picks if p.get("settled") and p.get("version") != zt_v2.VERSION]
     if not st:
         return {"total": 0, "avg_ret": None, "win_rate": None, "fill_rate": None,
                 "avg_ret_935": None, "seal_rate": None, "open_limit": 0,
@@ -272,88 +195,40 @@ def generate_report(main: pd.DataFrame, alt: pd.DataFrame, obs: pd.DataFrame,
     parts = []
     parts.append("# 涨停隔夜套利报告 {}\n".format(date_part))
     parts.append("> 生成时间：{}  ".format(now))
-    parts.append("> 交易口径：**T 日 14:50 在涨停价挂单排队 → 成交则持有 → T+1 开盘卖出**  ")
-    parts.append("> 主榜池：今日涨停池 {} 只 → 剔除一字板、剔除排不到队的，按综合分排序  ".format(
-        meta.get("涨停", 0)))
-    parts.append("> 观察区：今日炸板池 {} 只（14:50 买得到，但历史 -1.50%、胜率 31%，仅供观察）\n".format(
-        len(obs)))
-
-    parts.append("## 滚动复盘（已结算预测的真实战绩）\n")
-    if stats["total"] == 0:
-        parts.append("暂无已结算的历史预测（首次运行后，次日结算）。\n")
+    parts.append("> 原榜仅供对照，V2 为独立模拟观察。涨停价破板不能证明排队成交。")
+    parts.append("> 仅使用信号产生后开始的完整五分钟线，次一交易日开盘估算退出。")
+    if meta["is_tail"]:
+        parts.append("## V2 风险筛选")
+        for r in zt_v2.classify(_json_rows(top3), run_id):
+            parts.append("- {} {}　{}".format(r["代码"], r["名称"], "、".join(r["v2_reasons"]) or "保留观察"))
     else:
-        parts.append("已结算 **{}** 次选股：".format(stats["total"]))
-        if stats.get("fill_rate") is not None:
-            parts.append("- 挂单成交率：**{}%**（{}/{} 单真的排到了）".format(
-                stats["fill_rate"], stats.get("filled"), stats["total"] - stats.get("unknown_fill", 0)))
-            parts.append("- 成交单的 T+1 开盘卖收益：平均 **{:+.3f}%**".format(
-                stats.get("avg_ret_filled") or 0))
-            parts.append("- 组合期望（未成交按空仓计）：**{:+.3f}%**  ← 实盘拿到的是这个".format(
-                stats.get("expectancy") or 0))
-        parts.append("- 全部记录的 T+1 开盘卖收益：平均 {:+.3f}%，胜率 {}%".format(
-            stats["avg_ret"], stats["win_rate"]))
-        parts.append("- 拖到 T+1 09:35 卖出：平均 {:+.3f}%".format(stats["avg_ret_935"]))
-        parts.append("- 其中次日开盘一字（买不到）：{} 只\n".format(stats["open_limit"]))
-        if newly:
-            parts.append("本次新结算：")
-            for p in newly:
-                fl = p.get("filled")
-                tag = "已成交" if fl else ("未成交" if fl == 0 else "成交未知")
-                mark = "涨" if float(p.get("ret_open") or 0) > 0 else "跌"
-                parts.append("- [{}][{}] {} {} 次日开盘 {} → {:+.2f}%".format(
-                    mark, tag, p["code"], p["name"], p.get("sell_open"),
-                    float(p.get("ret_open") or 0)))
-            parts.append("")
-
-    parts.append("## 主榜 TOP3 · 14:50 挂单候选\n")
+        parts.append("> 预览或重复运行，不计入正式模拟。")
+    parts.append("## 原榜 TOP3")
     cols3 = ["排名", "代码", "名称", "最新价", "成交概率", "综合分", "溢价分",
              "封单额", "封成比", "最后封板时间", "炸板次数", "换手率", "连板数", "板块"]
-    heads3 = ["排名", "代码", "名称", "现价", "成交概率%", "综合分", "溢价分",
+    heads3 = ["排名", "代码", "名称", "现价", "排队参考分", "综合分", "溢价分",
               "封单亿", "封成比%", "末封时间", "炸板", "换手%", "连板", "板块"]
     parts.append(_md_table(top3, cols3, heads3) + "\n")
     if len(top3) == 0:
-        parts.append("> ⚠️ **今日没有满足尾盘挂单条件的标的**：涨停股在 14:50 之前就已全部封死，")
-        parts.append("> 挂到涨停价也排在队尾、尾盘不会成交。按本口径今日应 **空仓**。")
-        parts.append("> 这不是程序出错，是策略在告诉你不该动手 —— 硬买封板的票等于放弃成交概率。\n")
-    elif len(top3) < 3:
-        parts.append("> ⚠️ 今日达到成交概率门槛的只有 **{}** 只（不足 3 只），已**如实只报这 {} 只**，".format(
-            len(top3), len(top3)))
-        parts.append("> 没有拿排不到队的票来凑数。宁可空仓，也不买「看得到买不着」的板。\n")
-    parts.append("> **成交概率**是模型给出的「14:50 挂单、尾盘能排到」的概率。")
-    parts.append("> 低于 {}% 的票基本排不到队，已从主榜剔除。挂单没成交就是空仓，不亏不赚。\n".format(
-        round(min_prob * 100)))
-
+        parts.append("> 本批无候选。")
     parts.append("## 备选 TOP10（同一主榜池，按综合分顺延）\n")
     cols10 = ["排名", "代码", "名称", "最新价", "成交概率", "综合分", "溢价分",
               "封单额", "封成比", "首次封板时间", "最后封板时间", "炸板次数",
               "换手率", "流通市值", "连板数", "板块"]
-    heads10 = ["排名", "代码", "名称", "现价", "成交概率%", "综合分", "溢价分",
+    heads10 = ["排名", "代码", "名称", "现价", "排队参考分", "综合分", "溢价分",
                "封单亿", "封成比%", "首封", "末封", "炸板",
                "换手%", "流通市值亿", "连板", "板块"]
     parts.append(_md_table(alt, cols10, heads10) + "\n")
 
     if not obs.empty:
-        parts.append("## 观察区 · 炸板池 TOP5（14:50 全都买得到，但历史负期望 -1.50%、胜率 31%，"
-                     "不建议买入；按溢价分排序）\n")
+        parts.append("## 炸板观察区")
         oc = ["代码", "名称", "涨跌幅", "距板%", "炸板次数", "换手率",
               "流通市值", "板块", "溢价分"]
         oh = ["代码", "名称", "涨跌幅%", "距板%", "炸板", "换手%",
               "流通市值亿", "板块", "溢价分"]
         parts.append(_md_table(obs.head(5), oc, oh) + "\n")
 
-    parts.append("## 口径披露（13 个交易日 / 747 只涨停股，真实 5 分钟分时标定）\n")
-    parts.append("| 口径 | 能否买到 | 成交率 | 收益 | 说明 |")
-    parts.append("|---|---|---|---|---|")
-    parts.append("| 打板买入（封板瞬间成交） | ✗ 尾盘买不到 | — | +2.24% 胜率 60.6% | 纸面收益，14:50 已无卖单 |")
-    parts.append("| **14:50 挂单排队（本页口径）** | ✓ | 35.9% | **成交者 +2.38%／组合期望 +0.85%** | 逐日 TOP3，未成交计空仓 |")
-    parts.append("| 纯溢价分排序（旧口径） | ✗ 成交率 0% | 0% | 0% | **本次修复的问题** |")
-    parts.append("| 炸板池 14:50 市价买入 | ✓ | 100% | -1.50% 胜率 31% | 观察区，负期望 |")
-    parts.append("")
-    parts.append("> 综合分 = {:.2f}×成交分 + {:.2f}×溢价分位。配比由逐日 TOP3 网格搜索确定，".format(
-        alpha, 1 - alpha))
-    parts.append("> 0.60~0.80 是一片高原（组合期望 +0.48%~+0.85%），0.65 取峰值。")
-    parts.append("> ⚠️ 样本仅 13 个交易日且处于情绪强势期，未扣佣金印花税与冲击成本，不构成投资建议。")
-
+    parts.append("> 原成交概率字段为旧模型的相对参考分，未按当前窗口重新校准。")
     md = "\n".join(parts)
     os.makedirs(NOTES_DIR, exist_ok=True)
     md_path = os.path.join(NOTES_DIR, "zt_{}.md".format(run_id))
@@ -367,7 +242,10 @@ def generate_report(main: pd.DataFrame, alt: pd.DataFrame, obs: pd.DataFrame,
         "date_part": date_part,
         "display_time": "{} {}:{}".format(date_part, hhmm[:2], hhmm[2:]) if hhmm else date_part,
         "generated_at": now,
-        "target": "T日14:50挂单排队 → T+1开盘卖出",
+        "target": "尾盘信号后完整分时模拟 → 次一交易日开盘",
+        "version": zt_v2.VERSION,
+        "v2_candidates": zt_v2.classify(_json_rows(top3), run_id) if meta["is_tail"] else [],
+        "pool_day": meta["pool_day"],
         "run_clock": meta.get("run_clock"),
         "is_tail": bool(meta.get("is_tail")),
         "alpha": alpha,
@@ -390,8 +268,7 @@ def generate_report(main: pd.DataFrame, alt: pd.DataFrame, obs: pd.DataFrame,
         "observe": _json_rows(obs.head(5)) if not obs.empty else [],
     }
     json_path = os.path.join(NOTES_DIR, "zt_{}.json".format(run_id))
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=1)
+    zt_v2.atomic_save(json_path, payload)
     return md_path, json_path
 
 
@@ -435,7 +312,7 @@ def main():
     today = _now.strftime("%Y%m%d")
     wall_day = today                      # 服务器当天（后面 today 会被回退成「池数据日期」）
     wall_hm = _now.strftime("%H%M")
-    print("  本地时间 {} {}（挂单口径要求 14:45 之后）".format(wall_day, wall_hm))
+    print("  本地时间 {} {}（正式批次 14:50 至 14:55 前）".format(wall_day, wall_hm))
 
     print("\n[步骤1] 结算历史预测...")
     picks = dedupe_picks(load_picks())   # 先去掉历史重复记录，免得战绩被重复计数
@@ -444,14 +321,14 @@ def main():
         save_picks(picks)
     stats = track_summary(picks)
     if stats["total"]:
-        print("  已结算 {} 次；成交率 {}%；组合期望 {}%".format(
+        print("  已结算 {} 次；旧模拟触发率 {}%；旧均值 {}%".format(
             stats["total"], stats.get("fill_rate"), stats.get("expectancy")))
     else:
         print("  暂无已结算记录")
 
     print("\n[步骤2] 抓取当日涨停池 / 炸板池...")
     zt_pool, today = _fetch_with_fallback("zt", today)
-    zb_pool, _ = _fetch_with_fallback("zb", today)
+    zb_pool = zf.fetch_zb_pool(today)
     if zt_pool.empty:
         print("[main] 涨停池无数据，退出")
         sys.exit(1)
@@ -513,17 +390,27 @@ def main():
 
     print("\n[步骤4] 落盘当日池快照...")
     os.makedirs(ZT_POOL_DIR, exist_ok=True)
-    snap = os.path.join(ZT_POOL_DIR, "{}.json".format(today))
-    with open(snap, "w", encoding="utf-8") as f:
-        json.dump(scored_all.to_dict(orient="records"), f, ensure_ascii=False, indent=1)
-    print("  {}".format(snap))
-
-    print("\n[步骤5] 生成报告...")
     run_id = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    snap = os.path.join(ZT_POOL_DIR, "{}.json".format(today))
+    # First eligible snapshot only, including a day with no signals. Never overwrite during reruns.
+    is_tail_run = (zt_v2.eligible(run_id, today) and today == wall_day
+                   and "1450" <= wall_hm < "1455"
+                   and not os.path.exists(snap)
+                   and not any(str(p.get("date")) == today for p in picks))
+    if is_tail_run:
+        try:
+            with open(snap, "x", encoding="utf-8") as f:
+                f.write(scored_all.to_json(orient="records", force_ascii=False))
+        except FileExistsError:
+            is_tail_run = False
+    print("[V2] {}".format("保存首次有效快照" if is_tail_run else "仅预览，不入账、不推送"))
+    if not is_tail_run and os.path.exists(os.path.join(NOTES_DIR, "zt_{}.json".format(run_id))):
+        print("同一秒已有快照，保留原报告")
+        return
     meta = {"涨停": len(zt_pool), "炸板": len(zb_pool),
             "一字剔除": n_yizi, "排不到剔除": n_cut,
             "run_clock": wall_hm,
-            "is_tail": (str(today) == str(wall_day) and wall_hm >= "1445"),
+            "is_tail": is_tail_run, "pool_day": today,
             "order_budget": float(cfg.get("zt_order_budget_per_stock", 10000))}
     md_path, json_path = generate_report(main, main.head(10), obs, run_id,
                                         stats, newly, meta, alpha, min_prob)
@@ -531,34 +418,18 @@ def main():
     print("  {}".format(json_path))
 
     print("\n[步骤6] 记录本次预测（下次运行结算）...")
-    # 只有「池数据就是今天」+「已经过了 14:45」才录入。
-    # 否则（盘前回退到昨天、或者盘中 10 点随手跑一次）选出来的根本不是 14:50 那一版标的，
-    # 录进去会把「2:50 尾盘选股」的战绩污染成别的时段的结果。
-    is_tail_run = (str(today) == str(wall_day) and wall_hm >= "1445")
-    if not is_tail_run:
-        if str(today) != str(wall_day):
-            print("  跳过录入：现在是 {}，但池数据日期是 {}（回退来的），不是今天的尾盘池".format(
-                wall_day, today))
-        else:
-            print("  跳过录入：现在 {}，还没到 14:45 挂单时段".format(wall_hm))
-            print("  本次只出清单供参考；14:50 前后再跑一次才会记入战绩。")
-        save_picks(picks)
-    else:
-        # 只要是尾盘口径的当日运行，就先清掉今天之前的未结算记录：
-        # 这样 14:53 跑出 3 只、14:57 又跑出 0 只时，账本记的是「今天空仓」，
-        # 而不是把 14:53 那 3 条留着。
-        before = len(picks)
-        picks = [p for p in picks if not (p.get("date") == today and not p.get("settled"))]
-        if len(picks) != before:
-            print("  覆盖 {} 日 {} 条未结算记录".format(today, before - len(picks)))
+    if is_tail_run:
         if len(top3) == 0:
-            print("  今日无满足条件的挂单标的（涨停股全封死）→ 记为空仓，不写入选股记录")
+            print("  原榜无符合条件的候选→ 记为空仓，不写入选股记录")
         else:
             for _, r in top3.iterrows():
                 picks.append({
                     "date": today,
                     "run_id": run_id,
-                    "pick_time": wall_hm,              # 这次挂单口径实际的取数时间
+                    "version": zt_v2.VERSION,
+                    "v2_selected": not zt_v2.gate(r, run_id),
+                    "v2_reasons": zt_v2.gate(r, run_id),
+                    "pick_time": run_id[11:15],              # 这次挂单口径实际的取数时间
                     "rank": int(r["排名"]),
                     "code": r["代码"],
                     "name": r["名称"],
@@ -584,7 +455,7 @@ def main():
         if send_key:
             print("\n[步骤7] 推送 14:50 挂单清单到微信（Server酱）...")
             reporter.push_zt_order_list(send_key, top3, today,
-                                        budget=budget, stats=stats)
+                                        budget=budget, stats=None)
         else:
             print("\n[步骤7] 未配置 SERVERCHAN_KEY，跳过挂单清单推送")
 
