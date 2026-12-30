@@ -14,7 +14,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, render_template, request, stream_with_context
+from flask import Flask, Response, jsonify, render_template, request, send_file, stream_with_context
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NOTES_DIR = os.path.join(ROOT, "notes")
@@ -404,6 +404,15 @@ def api_tomorrow_events():
 @app.route("/zt")
 def zt_index():
     return render_template("zt.html")
+
+
+@app.route("/qmt/zt_overnight_qmt.py")
+def download_zt_qmt_strategy():
+    """下载标准版 QMT 内置 Python 策略（只做执行，不联网、不读文件）"""
+    path = os.path.join(ROOT, "qmt", "zt_overnight_qmt.py")
+    if not os.path.exists(path):
+        return "Not Found", 404
+    return send_file(path, as_attachment=True, download_name="zt_overnight_qmt.py")
 
 
 @app.route("/api/zt/run", methods=["POST"])

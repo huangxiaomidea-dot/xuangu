@@ -490,6 +490,14 @@ function renderReport(data, targetId) {
     ${data.no_candidate ? '<div style="padding:12px 14px;margin-bottom:12px;border-radius:8px;border:1px solid rgba(63,185,80,.35);background:rgba(63,185,80,.07);font-size:12.5px;line-height:1.7"><b>今日空仓</b> —— 涨停股在 14:50 之前就已全部封死，挂到涨停价也排在队尾、尾盘不会成交。<br>这不是程序出错，是策略在告诉你不该动手：买封死的板 = 放弃成交概率。今日不记录选股。</div>' : ''}
     <div class="top3-grid">${cards || '<p style="color:var(--muted)">无数据</p>'}</div>
     ${orderBox}
+    <div class="section-title">🚀 条件卖出 · 标准版 QMT 内置策略</div>
+    <div style="padding:12px 14px;margin-bottom:12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);font-size:12.5px;line-height:1.8;color:var(--muted)">
+      卖出不是固定时间点？把 <b>14:50 挂单 + 止盈/止损/时间窗强平</b> 移到券商标准版 QMT 内置策略里执行。<br>
+      策略<b>不联网、不读文件</b>（符合 2026-10-23 后 QMT 沙箱要求）：每天把本页 TOP1~3 代码填进策略顶部
+      <code>STOCK_LIST</code>，其余由 QMT 自动判定。<br>
+      <a href="/qmt/zt_overnight_qmt.py" download style="color:var(--up);font-weight:600">⬇ 下载 zt_overnight_qmt.py</a>
+      · 默认止盈 +3% / 止损 −2% / 09:30–10:00 窗口超时强平，均可在文件顶部改。
+    </div>
     <div class="section-title">备选 TOP 10（同一主榜池按综合分顺延）</div>
     <div class="table-wrap"><table>
       <thead><tr>
