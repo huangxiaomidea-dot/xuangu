@@ -110,10 +110,40 @@ def _parse_report_md(md_path: str) -> dict:
 
 
 def _list_reports() -> list:
-    """返回所有历史报告的日期列表（倒序）"""
+    """返回所有历史报告的日期列表（倒序）。排除涨停预测的 zt_* 报告，避免混进尾盘选股列表"""
     os.makedirs(NOTES_DIR, exist_ok=True)
     files = sorted(Path(NOTES_DIR).glob("*.md"), reverse=True)
-    return [f.stem for f in files]
+    return [f.stem for f in files if not f.stem.startswith("zt_")]
+
+
+def _list_zt_reports() -> list:
+    """
+    涨停预测的历史记录（按 run_id 倒序）。
+    只认 YYYY-MM-DD_HHMMSS 命名，避免把 zt_picks.json / zt_backtest.json
+    这类同名前缀的数据文件误当成预测记录。
+    """
+    os.makedirs(NOTES_DIR, exist_ok=True)
+    files = sorted(Path(NOTES_DIR).glob("zt_*.json"), reverse=True)
+    out = []
+    for f in files:
+        run_id = f.stem[len("zt_"):]
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{6}", run_id):
+            out.append(run_id)
+    return out
+
+
+def _load_zt_payload(run_id: str):
+    """读取涨停预测的结构化结果；run_id 形如 2026-09-17_143500"""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}(_\d{6})?", run_id):
+        return None
+    path = os.path.join(NOTES_DIR, "zt_{}.json".format(run_id))
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
 
 
 def _run_screener():
@@ -180,6 +210,54 @@ def _run_algo_backtest():
         _backtest_state["last_status"] = "error"
     finally:
         _backtest_state["running"] = False
+
+
+# ── 涨停预测（独立页面 /zt）────────────────────────────────
+_zt_state = {
+    "running": False,
+    "last_run": None,
+    "last_status": "idle",  # idle | running | success | error
+}
+_zt_log_queue: queue.Queue = queue.Queue()
+_zt_log_history: list = []
+
+
+def _run_zt():
+    """子线程运行涨停预测脚本，输出逐行进日志队列"""
+    global _zt_state, _zt_log_history
+    _zt_state["running"] = True
+    _zt_state["last_status"] = "running"
+    _zt_state["last_run"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    _zt_log_history = []
+
+    def emit(line: str):
+        _zt_log_queue.put(line)
+        _zt_log_history.append(line)
+
+    emit("[web] 启动涨停预测 {}".format(_zt_state["last_run"]))
+    try:
+        proc = subprocess.Popen(
+            [sys.executable, "-u", os.path.join(SCRIPTS_DIR, "run_zt_screen.py")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            universal_newlines=True,
+            cwd=ROOT,
+        )
+        for line in proc.stdout:
+            emit(line.rstrip())
+        proc.wait()
+        if proc.returncode == 0:
+            _zt_state["last_status"] = "success"
+            emit("[web] ✅ 预测完成")
+        else:
+            _zt_state["last_status"] = "error"
+            emit("[web] ❌ 进程退出码 {}".format(proc.returncode))
+    except Exception as e:
+        _zt_state["last_status"] = "error"
+        emit("[web] ❌ 异常：{}".format(e))
+    finally:
+        _zt_state["running"] = False
+        _zt_log_queue.put("__DONE__")
 
 
 # ── 路由 ────────────────────────────────────────────────────
@@ -319,6 +397,165 @@ def api_tomorrow_events():
     ]
     result = predictor.predict_company_events(companies)
     return jsonify(result)
+
+
+# ── 涨停预测相关路由 ────────────────────────────────────────
+
+@app.route("/zt")
+def zt_index():
+    return render_template("zt.html")
+
+
+@app.route("/api/zt/run", methods=["POST"])
+def api_zt_run():
+    """启动涨停预测（同一时间只允许一个实例）"""
+    if _zt_state["running"]:
+        return jsonify({"ok": False, "msg": "预测正在运行中，请稍候"})
+    while not _zt_log_queue.empty():
+        try:
+            _zt_log_queue.get_nowait()
+        except queue.Empty:
+            break
+    t = threading.Thread(target=_run_zt, daemon=True)
+    t.start()
+    return jsonify({"ok": True, "msg": "预测已启动"})
+
+
+@app.route("/api/zt/status")
+def api_zt_status():
+    return jsonify({
+        "running":     _zt_state["running"],
+        "last_run":    _zt_state["last_run"],
+        "last_status": _zt_state["last_status"],
+        "reports":     _list_zt_reports(),
+    })
+
+
+@app.route("/api/zt/logs/stream")
+def api_zt_logs_stream():
+    """SSE 实时日志流"""
+    def generate():
+        for line in list(_zt_log_history):
+            yield "data: {}\n\n".format(json.dumps(line))
+        while True:
+            try:
+                line = _zt_log_queue.get(timeout=30)
+                if line == "__DONE__":
+                    yield "data: {}\n\n".format(json.dumps("__DONE__"))
+                    break
+                yield "data: {}\n\n".format(json.dumps(line))
+            except queue.Empty:
+                yield ": heartbeat\n\n"
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.route("/api/zt/latest")
+def api_zt_latest():
+    reports = _list_zt_reports()
+    if not reports:
+        return jsonify({"ok": False, "msg": "暂无预测记录"})
+    data = _load_zt_payload(reports[0])
+    if not data:
+        return jsonify({"ok": False, "msg": "预测结果读取失败"})
+    return jsonify({"ok": True, "data": data})
+
+
+@app.route("/api/zt/report/<run_id>")
+def api_zt_report(run_id):
+    data = _load_zt_payload(run_id)
+    if not data:
+        return jsonify({"ok": False, "msg": "记录不存在或标识格式错误"}), 404
+    return jsonify({"ok": True, "data": data})
+
+
+@app.route("/api/zt/backtest")
+def api_zt_backtest():
+    """返回最近一次回测归因结果，供页面如实展示策略的真实表现"""
+    path = os.path.join(NOTES_DIR, "zt_backtest.json")
+    if not os.path.exists(path):
+        return jsonify({"ok": False, "msg": "尚未运行回测（scripts/run_zt_backtest.py）"})
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return jsonify({"ok": True, "data": json.load(f)})
+    except Exception as e:
+        return jsonify({"ok": False, "msg": "回测结果读取失败：{}".format(e)})
+
+
+def _dedupe_picks(picks):
+    """
+    同一 (date, code) 只留一条：已结算优先，其次 run_id 最早的。
+
+    写侧（scripts/run_zt_screen.py）已经去重，这里再兜一层 ——
+    历史遗留的 zt_picks.json 里已经写进去的重复记录，
+    不改文件也能让页面立刻显示正确。
+    """
+    best = {}
+    for p in picks:
+        k = (str(p.get("date")), str(p.get("code")))
+        cur = best.get(k)
+        if cur is None:
+            best[k] = p
+            continue
+        if bool(p.get("settled")) != bool(cur.get("settled")):
+            if p.get("settled"):
+                best[k] = p
+        elif str(p.get("run_id", "")) < str(cur.get("run_id", "")):
+            best[k] = p
+    return sorted(best.values(),
+                  key=lambda p: (str(p.get("date")), int(p.get("rank") or 0)))
+
+
+@app.route("/api/zt/track")
+def api_zt_track():
+    """
+    滚动复盘：读 notes/zt_picks.json。
+    三个口径分开报，别混：
+      成交率    = 14:50 那一单真的排到了的比例（用 T 日 14:45-15:00 分时复核）
+      成交后收益 = 只在成交单上算平均收益
+      组合期望   = 未成交按空仓(0)计  ← 实盘账户拿到的是这个
+    """
+    picks_file = os.path.join(NOTES_DIR, "zt_picks.json")
+    picks = []
+    if os.path.exists(picks_file):
+        try:
+            with open(picks_file, "r", encoding="utf-8") as f:
+                picks = json.load(f)
+        except Exception:
+            picks = []
+    picks = _dedupe_picks(picks)
+    settled = [p for p in picks if p.get("settled")]
+    n = len(settled)
+    rets = [float(p.get("ret_open", 0) or 0) for p in settled]
+    rets9 = [float(p.get("ret_935", 0) or 0) for p in settled]
+    known = [p for p in settled if p.get("filled") is not None]
+    filled = [p for p in known if p.get("filled")]
+    bag = [float(p.get("ret_open", 0) or 0) if p.get("filled") else 0.0 for p in known]
+    stats = {
+        "total": n,
+        "avg_ret": round(sum(rets) / n, 3) if n else None,
+        "win_rate": round(sum(1 for r in rets if r > 0) / n * 100, 1) if n else None,
+        "avg_ret_935": round(sum(rets9) / n, 3) if n else None,
+        "seal_rate": round(sum(p.get("win_seal", 0) for p in settled) / n * 100, 1) if n else None,
+        "open_limit": sum(p.get("win_open_limit", 0) for p in settled),
+        # ── 挂单成交口径（本页主张的口径）──
+        "fill_rate": round(len(filled) / float(len(known)) * 100, 1) if known else None,
+        "filled": len(filled),
+        "fill_known": len(known),
+        "unknown_fill": n - len(known),
+        "avg_ret_filled": (round(sum(float(p.get("ret_open", 0) or 0) for p in filled) / len(filled), 3)
+                           if filled else None),
+        "expectancy": round(sum(bag) / len(bag), 3) if bag else None,
+        # 兼容旧字段，避免前端其它位置取值报错
+        "seal_wins": sum(p.get("win_seal", 0) for p in settled),
+        "open_wins": sum(p.get("win_open_limit", 0) for p in settled),
+    }
+    recent = sorted(settled, key=lambda p: p.get("settle_date", ""), reverse=True)[:10]
+    return jsonify({"ok": True, "stats": stats, "recent": recent})
 
 
 if __name__ == "__main__":

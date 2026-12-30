@@ -33,6 +33,13 @@ header {
 }
 header .logo { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
 header .meta { color: var(--muted); font-size: 11px; }
+.btn-zjump {
+  font-size: 12px; font-weight: 600; text-decoration: none;
+  color: #ff7b3d; border: 1px solid rgba(255,123,61,.45);
+  background: rgba(255,123,61,.08);
+  border-radius: 6px; padding: 4px 10px; transition: .15s; white-space: nowrap;
+}
+.btn-zjump:hover { background: rgba(255,123,61,.18); }
 
 /* 桌面三栏 */
 .desktop-main {
@@ -322,7 +329,10 @@ tbody tr:hover td { background: var(--surface2); }
 
 <header>
   <div class="logo">📈 尾盘选股器</div>
-  <div class="meta" id="meta-time"></div>
+  <div style="display:flex;align-items:center;gap:14px">
+    <a class="btn-zjump" href="/zt">🔥 涨停预测 →</a>
+    <div class="meta" id="meta-time"></div>
+  </div>
 </header>
 
 <!-- 手机 Tab -->

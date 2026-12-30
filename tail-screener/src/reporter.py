@@ -191,6 +191,100 @@ def push_serverchan(send_key: str, top_df: pd.DataFrame, date_str: str = None, n
         return False
 
 
+def push_zt_order_list(send_key: str, top_df: pd.DataFrame, run_date: str,
+                       budget: float = 10000.0, stats: dict = None) -> bool:
+    """
+    涨停隔夜套利 · 挂单清单微信推送（**只发信号，不执行任何下单**）
+
+    合规边界：本函数只调 Server酱发一条微信消息。真正的委托由用户在
+    平安证券 APP 内用「智能策略交易 → 定时委托/到价委托」自行设定，
+    交易指令在券商自有终端内生成，不经任何外部交易接口。
+
+    :param top_df: 主榜 TOP3（可为空 DataFrame，此时推送「今日空仓」）
+    :param run_date: 交易日 YYYYMMDD 或 YYYY-MM-DD
+    :param budget: 每只标的的委托预算（元），按 100 股整数倍向下取整
+    """
+    key = (send_key or "").strip()
+    if not key:
+        print("[reporter] 未配置 SERVERCHAN_KEY，跳过挂单清单推送")
+        return False
+
+    ds = str(run_date or "")
+    digits = ds.replace("-", "")
+    short = (digits[4:6] + "-" + digits[6:8]) if len(digits) >= 8 else ds
+    empty = top_df is None or top_df.empty
+
+    title = ("🈳 {} 今日空仓（涨停隔夜套利）".format(short) if empty
+             else "📋 {} 14:50 挂单清单（涨停隔夜套利）".format(short))
+
+    rows = ["### ⏰ 执行时间轴（T日14:50挂单 → T+1开盘卖）", ""]
+    rows.append("- **14:50 买入**：按下方「挂单价」挂限价买单排队")
+    rows.append("  （平安证券APP：交易 → 智能策略交易 → 定时委托，时间 14:50，限价=涨停价）")
+    rows.append("- **成交条件**：14:45–15:00 该股破板才排得到；封死 = 没成交 = 空仓，不亏不赚")
+    rows.append("- **T+1 09:30 卖出**：开盘卖出（定时委托卖 09:30，或开盘后手动卖）")
+    rows.append("")
+
+    if empty:
+        rows.append("### 🈳 今日无满足条件的挂单标的")
+        rows.append("")
+        rows.append("涨停股在 14:50 前已全部封死，挂涨停价也排在队尾、尾盘不会成交。")
+        rows.append("**按本策略今日空仓，不要动手。**")
+    else:
+        rows.append("### 🎯 今日挂单标的（TOP{}）".format(len(top_df)))
+        rows.append("")
+        medals = ["🥇", "🥈", "🥉"]
+        for i, (_, row) in enumerate(top_df.iterrows()):
+            medal = medals[i] if i < len(medals) else "{}. ".format(i + 1)
+            code = row.get("代码", "-")
+            name = row.get("名称", "-")
+            try:
+                price = float(row.get("最新价") or 0)
+            except (TypeError, ValueError):
+                price = 0.0
+            try:
+                fp = float(row.get("成交概率") or 0)
+            except (TypeError, ValueError):
+                fp = 0.0
+            score = row.get("综合分", "-")
+            trade = row.get("可成交性", "-")
+            shares = int(budget // price // 100) * 100 if price > 0 else 0
+            rows.append("{} **{}（{}）** 成交概率 **{:.1f}%** · 综合分 {}".format(
+                medal, name, code, fp, score))
+            if shares > 0:
+                rows.append("   挂单价 **{:.2f} 元** × **{} 股**（约 {:.0f} 元） · {}".format(
+                    price, shares, price * shares, trade))
+            else:
+                rows.append("   挂单价 **{:.2f} 元** · {}".format(price, trade))
+            rows.append("")
+        rows.append("> 股数按每只预算 {:.0f} 元、100 股整数倍算出，可自行调整。".format(budget))
+
+    if stats and stats.get("total"):
+        fr = stats.get("fill_rate")
+        ex = stats.get("expectancy")
+        rows.append("")
+        rows.append("### 📊 滚动复盘（已结算 {} 次）".format(stats["total"]))
+        rows.append("挂单成交率 {}% · 组合期望 {:+.3f}%（未成交按空仓计）".format(
+            fr, ex if ex is not None else 0))
+
+    rows.append("")
+    rows.append("> ⚠️ 本消息只是选股信号，不含自动下单；请本人在平安证券APP核对后设置条件单。")
+    rows.append("> 初始回测仅 13 个交易日且为情绪强势期，未扣佣金印花税，不构成投资建议。")
+
+    desp = "\n".join(rows)
+    url = "https://sctapi.ftqq.com/{}.send".format(key)
+    try:
+        resp = requests.post(url, data={"title": title, "desp": desp}, timeout=15)
+        result = resp.json()
+        if result.get("code") == 0:
+            print("[reporter] 挂单清单微信推送成功：{}".format(title))
+            return True
+        print("[reporter] 挂单清单推送失败：{}".format(result))
+        return False
+    except Exception as e:
+        print("[reporter] 挂单清单推送异常：{}".format(e))
+        return False
+
+
 def push_feishu(webhook_url: str, top_df: pd.DataFrame, date_str: str = None) -> bool:
     if not webhook_url or webhook_url.strip() == "":
         print("[reporter] 未配置飞书 Webhook，跳过推送")
